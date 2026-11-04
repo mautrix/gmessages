@@ -789,7 +789,9 @@ func (m *MessageUpdateEvent) ConvertEdit(ctx context.Context, portal *bridgev2.P
 					Msg("Not replacing already bridged media with unavailable update")
 				if !newMeta.MediaFailed {
 					newMeta.MediaID = oldMeta.MediaID
-					newMeta.MediaKey, newMeta.MediaMIME = oldMeta.MediaKey, oldMeta.MediaMIME
+					if m.g.Main.directMedia {
+						newMeta.MediaKey, newMeta.MediaMIME = oldMeta.MediaKey, oldMeta.MediaMIME
+					}
 				}
 				newMeta.MediaPending = false
 				newMeta.MediaFailed = false
