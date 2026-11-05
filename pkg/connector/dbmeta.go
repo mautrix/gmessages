@@ -88,6 +88,8 @@ type MessageMetadata struct {
 	MediaPending bool   `json:"media_pending,omitempty"`
 	MediaFailed  bool   `json:"media_failed,omitempty"`
 
+	RefreshedFromMediaID string `json:"refreshed_from_media_id,omitempty"`
+
 	IsOutgoing      bool `json:"is_outgoing,omitempty"`
 	MSSSent         bool `json:"mss_sent,omitempty"`
 	MSSFailSent     bool `json:"mss_fail_sent,omitempty"`
