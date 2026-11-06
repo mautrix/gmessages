@@ -87,8 +87,8 @@ type MessageMetadata struct {
 	MediaMIME    string `json:"media_mime,omitempty"`
 	MediaPending bool   `json:"media_pending,omitempty"`
 	MediaFailed  bool   `json:"media_failed,omitempty"`
-
-	PriorMediaIDs []string `json:"prior_media_ids,omitempty"`
+	// All media IDs the part has had, as direct media URIs embed a hash of the original one.
+	MediaIDs []string `json:"media_ids,omitempty"`
 
 	IsOutgoing      bool `json:"is_outgoing,omitempty"`
 	MSSSent         bool `json:"mss_sent,omitempty"`
