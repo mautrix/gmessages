@@ -252,7 +252,7 @@ func (gc *GMClient) updateGhostAvatar(ctx context.Context, ghost *bridgev2.Ghost
 	}
 	meta.AvatarUpdateTS = jsontime.UnixMilliNow()
 	if len(resp.Thumbnail) == 0 || len(resp.Thumbnail[0].GetData().GetImageBuffer()) == 0 {
-		ghost.UpdateAvatar(ctx, &bridgev2.Avatar{Remove: true})
+		ghost.UpdateAvatar(ctx, &bridgev2.Avatar{ID: "remove", Remove: true})
 	} else {
 		data := resp.Thumbnail[0].GetData().GetImageBuffer()
 		ghost.UpdateAvatar(ctx, &bridgev2.Avatar{
