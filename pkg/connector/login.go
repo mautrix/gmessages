@@ -428,12 +428,13 @@ func (gl *GoogleLoginProcess) Wait(ctx context.Context) (*bridgev2.LoginStep, er
 			return nil, fmt.Errorf("%w: %w", ErrPairWaitUnknown, err)
 		}
 	}
-	deviceID := ""
+	deviceID, legacyID := "", ""
 	if gl.Sess != nil {
 		deviceID = gl.Sess.DestDeviceID
+		legacyID = gl.Sess.LegacyPhoneID
 	}
 	email := gl.Client.AuthData.Mobile.GetSourceID()
-	loginID := gl.resolveLoginID(phoneID, email, deviceID)
+	loginID := gl.resolveLoginID(phoneID, legacyID, email, deviceID, gl.Client.AuthData.DestPhoneID)
 	return gl.Main.finishLogin(ctx, gl.User, gl.Client, false, loginID, email, deviceID)
 }
 
@@ -448,27 +449,37 @@ func googleLoginEmail(ul *bridgev2.UserLogin) string {
 	return email
 }
 
-func (gl *GoogleLoginProcess) resolveLoginID(defaultID, email, deviceID string) string {
-	if deviceID == "" || email == "" {
+func (gl *GoogleLoginProcess) resolveLoginID(defaultID, legacyID, email, deviceID string, destPhoneID uint64) string {
+	if email == "" {
 		return defaultID
 	}
-	if gl.Override != nil && isSameGooglePhoneLogin(gl.Override, email, deviceID) {
+	if gl.Override != nil && isSameGooglePhoneLogin(gl.Override, email, legacyID, deviceID, destPhoneID) {
 		return string(gl.Override.ID)
 	}
 	for _, existing := range gl.User.GetUserLogins() {
-		if isSameGooglePhoneLogin(existing, email, deviceID) {
+		if isSameGooglePhoneLogin(existing, email, legacyID, deviceID, destPhoneID) {
 			return string(existing.ID)
 		}
 	}
 	return defaultID
 }
 
-func isSameGooglePhoneLogin(ul *bridgev2.UserLogin, email, deviceID string) bool {
-	if deviceID == "" || !strings.EqualFold(googleLoginEmail(ul), email) {
+func isSameGooglePhoneLogin(ul *bridgev2.UserLogin, email, legacyID, deviceID string, destPhoneID uint64) bool {
+	if !strings.EqualFold(googleLoginEmail(ul), email) {
 		return false
 	}
 	meta, ok := ul.Metadata.(*UserLoginMetadata)
-	return ok && meta != nil && strings.EqualFold(meta.GetPhoneDeviceID(), deviceID)
+	if !ok || meta == nil {
+		return false
+	}
+	stored := meta.GetPhoneDeviceID()
+	if deviceID != "" {
+		if stored != "" {
+			return strings.EqualFold(stored, deviceID)
+		}
+		return legacyID != "" && strings.EqualFold(string(ul.ID), legacyID)
+	}
+	return destPhoneID != 0 && meta.Session != nil && meta.Session.DestPhoneID == destPhoneID
 }
 
 func (gc *GMConnector) finishLogin(ctx context.Context, user *bridgev2.User, client *libgm.Client, qr bool, phoneID, remoteName, deviceID string) (*bridgev2.LoginStep, error) {

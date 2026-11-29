@@ -143,6 +143,13 @@ message GaiaPairingResponseContainer {
     bytes unknownBytes = 8;
 }
 
+message GaiaPairingFinishData {
+    bool unknownBool1 = 1;
+    bytes reflectedMsgCryptoKey = 2;
+    string deviceID = 3;
+    string deviceIDLoggingSalt = 4;
+}
+
 message RevokeGaiaPairingRequest {
     string pairingAttemptID = 1;
 }

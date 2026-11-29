@@ -198,6 +198,7 @@ func (ulm *UserLoginMetadata) GetPhoneDeviceID() string {
 }
 
 func (ulm *UserLoginMetadata) SetPhoneDeviceID(id string) bool {
+	id = strings.ToLower(id)
 	if id == "" {
 		return false
 	}

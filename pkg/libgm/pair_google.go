@@ -35,7 +35,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
@@ -44,7 +43,6 @@ import (
 	"go.mau.fi/util/exsync"
 	"go.mau.fi/util/random"
 	"golang.org/x/crypto/hkdf"
-	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/events"
@@ -125,6 +123,7 @@ type PairingSession struct {
 	PairingKeyDSA *ecdh.PrivateKey
 	DestRegDevice primaryDeviceID
 	DestDeviceID  string
+	LegacyPhoneID string
 	ServerInit    *gmproto.GaiaPairingResponseContainer
 	InitPayload   []byte
 	FinishPayload []byte
@@ -604,56 +603,43 @@ func (c *Client) FinishGaiaPairing(ctx context.Context, ps *PairingSession) (str
 	c.AuthData.PairingID = ps.UUID
 	c.AuthData.DestPhoneID = ps.DestRegDevice.UnknownTS
 	if rawFinishData := finishResp.GetUnknownBytes(); len(rawFinishData) > 0 {
-		deviceID, err := decryptGaiaFinishDeviceID(c.AuthData.RequestCrypto.AESKey, rawFinishData)
+		finishData, err := decryptGaiaFinishData(c.AuthData.RequestCrypto.AESKey, rawFinishData)
 		if err != nil {
-			zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to decrypt gaia finish device ID")
-		} else if deviceID != "" {
+			zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to decrypt gaia finish data")
+		} else if deviceID := strings.ToLower(finishData.GetDeviceID()); deviceID != "" {
 			ps.DestDeviceID = deviceID
 			zerolog.Ctx(ctx).Debug().Str("dest_device_id", deviceID).Msg("Decrypted gaia finish device ID")
 		}
 	}
-	return fmt.Sprintf("%s/%d", c.AuthData.Mobile.GetSourceID(), cmp.Or(ps.DestRegDevice.UnknownTS, ps.DestRegDevice.UnknownInt)), nil
+	ps.LegacyPhoneID = fmt.Sprintf("%s/%d", c.AuthData.Mobile.GetSourceID(), cmp.Or(ps.DestRegDevice.UnknownTS, ps.DestRegDevice.UnknownInt))
+	if ps.DestDeviceID != "" {
+		return fmt.Sprintf("%s/%s", c.AuthData.Mobile.GetSourceID(), ps.DestDeviceID), nil
+	}
+	return ps.LegacyPhoneID, nil
 }
 
-func decryptGaiaFinishDeviceID(aesKey, encrypted []byte) (string, error) {
+func decryptGaiaFinishData(aesKey, encrypted []byte) (*gmproto.GaiaPairingFinishData, error) {
 	block, err := aes.NewCipher(aesKey)
 	if err != nil {
-		return "", fmt.Errorf("failed to initialize AES cipher: %w", err)
+		return nil, fmt.Errorf("failed to initialize AES cipher: %w", err)
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
-		return "", fmt.Errorf("failed to initialize AES-GCM: %w", err)
+		return nil, fmt.Errorf("failed to initialize AES-GCM: %w", err)
 	}
 	if len(encrypted) < gcm.NonceSize()+gcm.Overhead() {
-		return "", fmt.Errorf("encrypted finish data too short (%d bytes)", len(encrypted))
+		return nil, fmt.Errorf("encrypted finish data too short (%d bytes)", len(encrypted))
 	}
 	plaintext, err := gcm.Open(nil, encrypted[:gcm.NonceSize()], encrypted[gcm.NonceSize():], nil)
 	if err != nil {
-		return "", fmt.Errorf("failed to decrypt finish data: %w", err)
+		return nil, fmt.Errorf("failed to decrypt finish data: %w", err)
 	}
-	for len(plaintext) > 0 {
-		num, typ, n := protowire.ConsumeTag(plaintext)
-		if n < 0 {
-			return "", protowire.ParseError(n)
-		}
-		plaintext = plaintext[n:]
-		if num == 3 && typ == protowire.BytesType {
-			val, m := protowire.ConsumeString(plaintext)
-			if m < 0 {
-				return "", protowire.ParseError(m)
-			}
-			if !utf8.ValidString(val) {
-				return "", fmt.Errorf("invalid UTF-8 in gaia finish device ID")
-			}
-			return val, nil
-		}
-		m := protowire.ConsumeFieldValue(num, typ, plaintext)
-		if m < 0 {
-			return "", protowire.ParseError(m)
-		}
-		plaintext = plaintext[m:]
+	var data gmproto.GaiaPairingFinishData
+	err = proto.Unmarshal(plaintext, &data)
+	if err != nil {
+		return nil, fmt.Errorf("failed to unmarshal finish data: %w", err)
 	}
-	return "", nil
+	return &data, nil
 }
 
 func byteHash(bytes []byte) (out int32) {
