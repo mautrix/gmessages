@@ -366,13 +366,6 @@ func (gl *GoogleLoginProcess) submitWithAuthData(ctx context.Context, ad *libgm.
 		zerolog.Ctx(ctx).Debug().Msg("No email found in config, can't re-pair with existing cookies")
 		return nil, nil
 	}
-	if !repair && gl.Override != nil && ad.DestPhoneID == 0 {
-		if meta, ok := gl.Override.Metadata.(*UserLoginMetadata); ok && meta != nil && meta.Session != nil && meta.Session.DestPhoneID != 0 {
-			if email := gl.Client.Config.GetDeviceInfo().GetEmail(); email != "" && strings.EqualFold(email, googleLoginEmail(gl.Override)) {
-				ad.DestPhoneID = meta.Session.DestPhoneID
-			}
-		}
-	}
 	var emoji string
 	bgCtx, cancel := context.WithCancel(gl.Client.Logger.WithContext(gl.Main.br.BackgroundCtx))
 	gl.bgCancel = cancel
