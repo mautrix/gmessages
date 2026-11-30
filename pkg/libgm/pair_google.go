@@ -39,6 +39,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/exerrors"
+	"go.mau.fi/util/exmaps"
 	"go.mau.fi/util/exslices"
 	"go.mau.fi/util/exsync"
 	"go.mau.fi/util/random"
@@ -359,16 +360,12 @@ func gaiaPrimaryDevices(ctx context.Context, sigResp *gmproto.SignInGaiaResponse
 		unknownInts[dev.GetDestOrSourceUUID()] = dev.GetUnknownBigInt7()
 	}
 	var primaryDevices []*primaryDeviceID
-	seen := make(map[string]struct{})
+	seen := make(exmaps.Set[string])
 	for _, dev := range sigResp.GetDeviceData().GetUnknownItems3() {
 		regID := dev.GetDestOrSourceUUID()
-		if regID == "" {
+		if regID == "" || !seen.Add(regID) {
 			continue
 		}
-		if _, dup := seen[regID]; dup {
-			continue
-		}
-		seen[regID] = struct{}{}
 		if !isAndroidGaiaDeviceType(dev.GetUnknownInt3()) {
 			continue
 		}
@@ -386,13 +383,9 @@ func gaiaPrimaryDevices(ctx context.Context, sigResp *gmproto.SignInGaiaResponse
 	}
 	for _, dev := range sigResp.GetDeviceData().GetUnknownItems2() {
 		regID := dev.GetDestOrSourceUUID()
-		if dev.GetUnknownInt4() != 1 || regID == "" {
+		if dev.GetUnknownInt4() != 1 || regID == "" || !seen.Add(regID) {
 			continue
 		}
-		if _, ok := seen[regID]; ok {
-			continue
-		}
-		seen[regID] = struct{}{}
 		primaryDevices = append(primaryDevices, &primaryDeviceID{
 			RegID:      regID,
 			UnknownInt: dev.GetUnknownBigInt7(),
