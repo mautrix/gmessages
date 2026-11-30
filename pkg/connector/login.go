@@ -28,7 +28,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
-	"go.mau.fi/util/jsontime"
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/database"
@@ -447,9 +446,8 @@ func (gc *GMConnector) finishLogin(ctx context.Context, user *bridgev2.User, cli
 		ID:         loginID,
 		RemoteName: remoteName,
 		Metadata: &UserLoginMetadata{
-			Session:    client.AuthData,
-			IDPrefix:   idPrefix,
-			LoggedInAt: jsontime.UnixNow(),
+			Session:  client.AuthData,
+			IDPrefix: idPrefix,
 		},
 	}, &bridgev2.NewLoginParams{
 		DeleteOnConflict: true,

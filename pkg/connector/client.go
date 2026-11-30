@@ -26,6 +26,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/exsync"
+	"go.mau.fi/util/jsontime"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/bridgev2/simplevent"
@@ -128,6 +129,9 @@ func (gc *GMConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 		dmsByConv:           make(map[networkid.PortalID]*gmdb.DirectConversation),
 
 		messageQueue: make(chan *libgm.WrappedMessage, 128),
+	}
+	if gcli.Meta.LoggedInAt.IsZero() {
+		gcli.Meta.LoggedInAt = jsontime.UnixNow()
 	}
 	convs, err := gc.DB.DirectConversation.GetAll(ctx, login.ID)
 	if err != nil {
