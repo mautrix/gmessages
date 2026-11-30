@@ -120,6 +120,7 @@ type UserLoginMetadata struct {
 	PhoneCheckedAt     jsontime.Unix               `json:"phone_checked_at,omitzero"`
 	IDPrefix           string                      `json:"id_prefix"`
 	PushKeys           *PushKeys                   `json:"push_keys"`
+	LoggedInAt         jsontime.Unix               `json:"logged_in_at,omitzero"`
 }
 
 type PushKeys struct {
@@ -202,6 +203,7 @@ func (ulm *UserLoginMetadata) clearUnlocked() {
 	ulm.Settings = UserSettings{}
 	ulm.IDPrefix = ""
 	ulm.PushKeys = nil
+	ulm.LoggedInAt = jsontime.Unix{}
 }
 
 func (ulm *UserLoginMetadata) AddSelfParticipantID(id string) bool {
