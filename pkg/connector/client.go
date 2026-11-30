@@ -102,6 +102,8 @@ type GMClient struct {
 	contactsFetchedAt  time.Time
 	cachedContacts     []*gmproto.Contact
 	contactsByNumber   map[string]*gmproto.Contact
+	contactsNextPage   string
+	contactPageTokens  map[string]struct{}
 	contactsRefreshing atomic.Bool
 }
 
