@@ -352,7 +352,7 @@ func (gc *GMClient) runContactFetch(ctx context.Context, fetch *contactFetch, pa
 		}
 	}
 	nextPage := resp.GetNextPageToken()
-	if _, seen := gc.contactPageTokens[nextPage]; nextPage != "" && (seen || len(gc.contactPageTokens) >= maxContactPages) {
+	if _, seen := gc.contactPageTokens[nextPage]; nextPage != "" && (seen || len(gc.contactPageTokens)+1 >= maxContactPages) {
 		log.Warn().Bool("repeated_token", seen).Int("pages", len(gc.contactPageTokens)+1).Msg("Stopping contact list paging")
 		nextPage = ""
 	} else if nextPage != "" {
