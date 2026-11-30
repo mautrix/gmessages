@@ -342,7 +342,7 @@ func (gc *GMClient) syncConversation(ctx context.Context, v *gmproto.Conversatio
 		}
 		gc.conversationMetaLock.Unlock()
 	}
-	go gc.syncConversationBackground(log.WithContext(ctx), v, meta, allowBackfill, gen)
+	go gc.syncConversationBackground(log.WithContext(ctx), v, meta, allowBackfill, gen, source == "event")
 }
 
 func (gc *GMClient) makeReadReceipt(v *gmproto.Conversation, meta *conversationMeta) *simplevent.Receipt {
@@ -446,12 +446,13 @@ func (gc *GMClient) wereMessagesQueued(convID string, msgIDs ...string) bool {
 	return true
 }
 
-func (gc *GMClient) syncConversationBackground(ctx context.Context, v *gmproto.Conversation, meta *conversationMeta, allowBackfill bool, gen uint64) {
+func (gc *GMClient) syncConversationBackground(ctx context.Context, v *gmproto.Conversation, meta *conversationMeta, allowBackfill bool, gen uint64, pushed bool) {
 	log := zerolog.Ctx(ctx)
 	evt := &GMChatResync{
 		g:             gc,
 		Conv:          v,
 		AllowBackfill: allowBackfill,
+		pushed:        pushed,
 		meta:          meta,
 		gen:           gen,
 	}
@@ -667,6 +668,7 @@ type GMChatResync struct {
 
 	AllowBackfill bool
 	OnlyBackfill  bool
+	pushed        bool
 
 	meta *conversationMeta
 	gen  uint64
@@ -696,6 +698,9 @@ func (evt *GMChatResync) ShouldCreatePortal() bool {
 		return false
 	}
 	if evt.Conv.Participants == nil || evt.Conv.LastMessageTimestamp == 0 {
+		return false
+	}
+	if evt.pushed && time.UnixMicro(evt.Conv.LastMessageTimestamp).Before(evt.g.Meta.LoggedInAt.Time) {
 		return false
 	}
 	switch evt.Conv.GetStatus() {
