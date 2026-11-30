@@ -457,26 +457,34 @@ func (gc *GMClient) handleSettings(ctx context.Context, settings *gmproto.Settin
 	gc.phoneHasNoSIM.Store(!slices.ContainsFunc(settings.SIMCards, func(sim *gmproto.SIMCard) bool {
 		return sim.GetSIMData().GetInt1() != -1
 	}))
-	if settings.SIMCards == nil {
-		return
-	}
 	log := zerolog.Ctx(ctx)
-	changed := gc.Meta.SetSIMs(settings.SIMCards)
-	newSettings := mergeSettings(gc.Meta.Settings, settings)
-	if !gc.Meta.Settings.Equal(newSettings) {
-		gc.Meta.Settings = newSettings
-		changed = true
+	changed := false
+	if gc.Meta.Session != nil && gc.Meta.Session.IsGoogleAccount() {
+		changed = gc.Meta.SetPhoneDeviceID(settings.GetRCSSettings().GetUnknownUUID1())
+	}
+	if settings.SIMCards != nil {
+		if gc.Meta.SetSIMs(settings.SIMCards) {
+			changed = true
+		}
+		newSettings := mergeSettings(gc.Meta.Settings, settings)
+		if !gc.Meta.Settings.Equal(newSettings) {
+			gc.Meta.Settings = newSettings
+			changed = true
+		}
 	}
 	if changed {
 		log.Debug().
 			Any("sims", gc.Meta.GetSIMs()).
 			Any("rcs_settings", gc.Meta.Settings).
+			Str("phone_device_id", gc.Meta.GetPhoneDeviceID()).
 			Msg("Settings changed, saving")
 		err := gc.UserLogin.Save(ctx)
 		if err != nil {
 			log.Err(err).Msg("Failed to save SIM details")
 		}
-		gc.sendConnectedIfChanged()
+		if settings.SIMCards != nil {
+			gc.sendConnectedIfChanged()
+		}
 	}
 }
 
