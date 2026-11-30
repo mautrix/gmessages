@@ -698,7 +698,7 @@ func (evt *GMChatResync) ShouldCreatePortal() bool {
 	if evt.OnlyBackfill {
 		return false
 	}
-	if evt.predatesLogin || evt.Conv.Participants == nil || evt.Conv.LastMessageTimestamp == 0 {
+	if evt.Conv.Participants == nil || evt.Conv.LastMessageTimestamp == 0 {
 		return false
 	}
 	switch evt.Conv.GetStatus() {
@@ -736,7 +736,11 @@ func (evt *GMChatResync) GetChatInfo(ctx context.Context, portal *bridgev2.Porta
 	if evt.OnlyBackfill {
 		return nil, nil
 	}
-	return evt.g.wrapChatInfo(ctx, evt.Conv)
+	info, err := evt.g.wrapChatInfo(ctx, evt.Conv)
+	if err == nil && evt.predatesLogin {
+		info.UserLocal.Done = true
+	}
+	return info, err
 }
 
 func (evt *GMChatResync) CheckNeedsBackfill(ctx context.Context, latestMessage *database.Message) (bool, error) {
