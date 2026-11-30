@@ -738,7 +738,7 @@ func (evt *GMChatResync) GetChatInfo(ctx context.Context, portal *bridgev2.Porta
 	}
 	info, err := evt.g.wrapChatInfo(ctx, evt.Conv)
 	if err == nil && evt.predatesLogin {
-		info.UserLocal.Done = true
+		info.UserLocal.DoneOnCreate = true
 	}
 	return info, err
 }

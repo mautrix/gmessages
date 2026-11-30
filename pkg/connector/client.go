@@ -130,9 +130,6 @@ func (gc *GMConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 
 		messageQueue: make(chan *libgm.WrappedMessage, 128),
 	}
-	if gcli.Meta.LoggedInAt.IsZero() {
-		gcli.Meta.LoggedInAt = jsontime.UnixNow()
-	}
 	convs, err := gc.DB.DirectConversation.GetAll(ctx, login.ID)
 	if err != nil {
 		return err
@@ -187,6 +184,12 @@ func (gc *GMClient) Connect(ctx context.Context) {
 		return
 	}
 	gc.deleteEmptyIDPortal(ctx)
+	if gc.Meta.LoggedInAt.IsZero() {
+		gc.Meta.LoggedInAt = jsontime.UnixNow()
+		if err := gc.UserLogin.Save(ctx); err != nil {
+			zerolog.Ctx(ctx).Err(err).Msg("Failed to save login time")
+		}
+	}
 	err := gc.Client.FetchConfig(ctx)
 	if err != nil {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to fetch config")

@@ -82,5 +82,5 @@ gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
 gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
 maunium.net/go/mauflag v1.0.0 h1:YiaRc0tEI3toYtJMRIfjP+jklH45uDHtT80nUamyD4M=
 maunium.net/go/mauflag v1.0.0/go.mod h1:nLivPOpTpHnpzEh8jEdSL9UqO9+/KBJFmNRlwKfkPeA=
-maunium.net/go/mautrix v0.33.1-0.20261130123716-ae3935cec1f7 h1:/xNcHzT+MGx5biiVOWu0jRVTuprMH6+ETDwNS63zU+g=
-maunium.net/go/mautrix v0.33.1-0.20261130123716-ae3935cec1f7/go.mod h1:64wrU7cmDmGgt6r8U60wzsHRCOKQ1mrA1L/LRG87eUI=
+maunium.net/go/mautrix v0.33.1-0.20261130124837-d810e752b0dc h1:MPJeHt8TmWaOal/rKyFmyKcym+GDQ/tFbbr+1MchzHk=
+maunium.net/go/mautrix v0.33.1-0.20261130124837-d810e752b0dc/go.mod h1:64wrU7cmDmGgt6r8U60wzsHRCOKQ1mrA1L/LRG87eUI=

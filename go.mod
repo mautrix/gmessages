@@ -15,7 +15,7 @@ require (
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
-	maunium.net/go/mautrix v0.33.1-0.20261130123716-ae3935cec1f7
+	maunium.net/go/mautrix v0.33.1-0.20261130124837-d810e752b0dc
 )
 
 require (
