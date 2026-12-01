@@ -26,6 +26,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/exsync"
+	"go.mau.fi/util/jsontime"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/bridgev2/simplevent"
@@ -184,6 +185,12 @@ func (gc *GMClient) Connect(ctx context.Context) {
 		return
 	}
 	gc.deleteEmptyIDPortal(ctx)
+	if gc.Meta.LoggedInAt.IsZero() {
+		gc.Meta.LoggedInAt = jsontime.UnixNow()
+		if err := gc.UserLogin.Save(ctx); err != nil {
+			zerolog.Ctx(ctx).Err(err).Msg("Failed to save login time")
+		}
+	}
 	err := gc.Client.FetchConfig(ctx)
 	if err != nil {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to fetch config")

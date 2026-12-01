@@ -430,7 +430,8 @@ func (gc *GMClient) syncConversation(ctx context.Context, v *gmproto.Conversatio
 		}
 		gc.conversationMetaLock.Unlock()
 	}
-	go gc.syncConversationBackground(log.WithContext(ctx), v, meta, allowBackfill, gen)
+	predatesLogin := source == "event" && time.UnixMicro(v.LastMessageTimestamp).Before(gc.Meta.LoggedInAt.Time)
+	go gc.syncConversationBackground(log.WithContext(ctx), v, meta, allowBackfill, predatesLogin, gen)
 }
 
 func (gc *GMClient) makeReadReceipt(v *gmproto.Conversation, meta *conversationMeta) *simplevent.Receipt {
@@ -534,12 +535,13 @@ func (gc *GMClient) wereMessagesQueued(convID string, msgIDs ...string) bool {
 	return true
 }
 
-func (gc *GMClient) syncConversationBackground(ctx context.Context, v *gmproto.Conversation, meta *conversationMeta, allowBackfill bool, gen uint64) {
+func (gc *GMClient) syncConversationBackground(ctx context.Context, v *gmproto.Conversation, meta *conversationMeta, allowBackfill, predatesLogin bool, gen uint64) {
 	log := zerolog.Ctx(ctx)
 	evt := &GMChatResync{
 		g:             gc,
 		Conv:          v,
 		AllowBackfill: allowBackfill,
+		predatesLogin: predatesLogin,
 		meta:          meta,
 		gen:           gen,
 	}
@@ -755,6 +757,7 @@ type GMChatResync struct {
 
 	AllowBackfill bool
 	OnlyBackfill  bool
+	predatesLogin bool
 
 	meta *conversationMeta
 	gen  uint64
@@ -821,7 +824,11 @@ func (evt *GMChatResync) GetChatInfo(ctx context.Context, portal *bridgev2.Porta
 	if evt.OnlyBackfill {
 		return nil, nil
 	}
-	return evt.g.wrapChatInfo(ctx, evt.Conv)
+	info, err := evt.g.wrapChatInfo(ctx, evt.Conv)
+	if err == nil && evt.predatesLogin {
+		info.UserLocal.DoneOnCreate = true
+	}
+	return info, err
 }
 
 func (evt *GMChatResync) CheckNeedsBackfill(ctx context.Context, latestMessage *database.Message) (bool, error) {

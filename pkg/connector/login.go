@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -56,7 +57,7 @@ const (
 	pairingErrMsgPhoneInactive      = "Google Messages on your phone hasn't connected to this Google account recently. Open Google Messages on your phone, tap your profile picture, then Device pairing, and make sure it's signed in with the same Google account. Then try again."
 	pairingErrMsgPhoneNotFound      = "Your phone isn't ready for pairing. Open Google Messages on your phone, then try again. If you switched to a different phone, remove this account and add it again."
 	pairingErrMsgIncorrectEmoji     = "Incorrect emoji chosen on phone, please try again"
-	pairingErrMsgCallerNoPermission = "That Google Account doesn't seem to have permission to use Google Messages for Web"
+	pairingErrMsgCallerNoPermission = "Google didn't allow this account to pair with Google Messages for Web. This can happen with Google Workspace and supervised accounts, so try signing in with a personal Google account instead."
 	pairingErrMsgCancelled          = "Pairing cancelled on phone"
 	pairingErrMsgTimeout            = "Pairing timed out, please try again"
 	pairingErrMsgQRTimeout          = "Scanning QR code timed out, please try again"
@@ -175,7 +176,7 @@ func (ql *QRLoginProcess) Wait(ctx context.Context) (*bridgev2.LoginStep, error)
 				c()
 			}
 		}()
-		return ql.Main.finishLogin(ctx, ql.User, ql.Client, true, data.GetMobile().GetSourceID(), "")
+		return ql.Main.finishLogin(ctx, ql.User, ql.Client, true, data.GetMobile().GetSourceID(), "", "")
 	case <-after.C:
 		ql.MaxAttempts--
 		if ql.MaxAttempts <= 0 {
@@ -204,11 +205,12 @@ func (ql *QRLoginProcess) Wait(ctx context.Context) (*bridgev2.LoginStep, error)
 }
 
 type GoogleLoginProcess struct {
-	Main     *GMConnector
-	User     *bridgev2.User
-	Client   *libgm.Client
-	Sess     *libgm.PairingSession
-	Override *bridgev2.UserLogin
+	Main      *GMConnector
+	User      *bridgev2.User
+	Client    *libgm.Client
+	Sess      *libgm.PairingSession
+	Override  *bridgev2.UserLogin
+	canReauth bool
 
 	bgCancel context.CancelFunc
 }
@@ -259,6 +261,10 @@ func init() {
 
 func (gl *GoogleLoginProcess) Cancel() {
 	if gl.Client != nil {
+		err := gl.Client.CancelGaiaPairing(gl.Client.Logger.WithContext(gl.Main.br.BackgroundCtx), gl.Sess)
+		if err != nil {
+			gl.Client.Logger.Warn().Err(err).Msg("Failed to send gaia pairing cancel request")
+		}
 		gl.Client.Disconnect()
 	}
 	if c := gl.bgCancel; c != nil {
@@ -271,10 +277,11 @@ func (gl *GoogleLoginProcess) Start(ctx context.Context) (*bridgev2.LoginStep, e
 }
 
 func (gl *GoogleLoginProcess) StartWithOverride(ctx context.Context, override *bridgev2.UserLogin) (*bridgev2.LoginStep, error) {
+	gl.Override = override
 	meta := override.Metadata.(*UserLoginMetadata)
 	// Only allow reauth if the target login has crypto keys and was signed in with Google.
 	if meta != nil && meta.Session != nil && meta.Session.TachyonAuthToken != nil && meta.Session.PairingID != uuid.Nil && meta.Session.Mobile != nil {
-		gl.Override = override
+		gl.canReauth = true
 	} else if meta != nil && meta.Session != nil && meta.Session.HasCookies() {
 		step, err := gl.submitWithAuthData(ctx, meta.Session.CopyForRepair(), true)
 		if step != nil || err != nil {
@@ -331,7 +338,7 @@ func (gl *GoogleLoginProcess) doOverrideLogin(ctx context.Context, cookies map[s
 }
 
 func (gl *GoogleLoginProcess) SubmitCookies(ctx context.Context, cookies map[string]string) (*bridgev2.LoginStep, error) {
-	if gl.Override != nil {
+	if gl.canReauth && gl.Override != nil {
 		success, err := gl.doOverrideLogin(ctx, cookies)
 		if success != nil || err != nil {
 			return success, err
@@ -425,10 +432,61 @@ func (gl *GoogleLoginProcess) Wait(ctx context.Context) (*bridgev2.LoginStep, er
 			return nil, fmt.Errorf("%w: %w", ErrPairWaitUnknown, err)
 		}
 	}
-	return gl.Main.finishLogin(ctx, gl.User, gl.Client, false, phoneID, gl.Client.AuthData.Mobile.GetSourceID())
+	deviceID, legacyID := "", ""
+	if gl.Sess != nil {
+		deviceID = gl.Sess.DestDeviceID
+		legacyID = gl.Sess.LegacyPhoneID
+	}
+	email := gl.Client.AuthData.Mobile.GetSourceID()
+	loginID := gl.resolveLoginID(phoneID, legacyID, email, deviceID, gl.Client.AuthData.DestPhoneID)
+	return gl.Main.finishLogin(ctx, gl.User, gl.Client, false, loginID, email, deviceID)
 }
 
-func (gc *GMConnector) finishLogin(ctx context.Context, user *bridgev2.User, client *libgm.Client, qr bool, phoneID, remoteName string) (*bridgev2.LoginStep, error) {
+func googleLoginEmail(ul *bridgev2.UserLogin) string {
+	if ul == nil {
+		return ""
+	}
+	email, _, _ := strings.Cut(string(ul.ID), "/")
+	if !strings.Contains(email, "@") {
+		return ""
+	}
+	return email
+}
+
+func (gl *GoogleLoginProcess) resolveLoginID(defaultID, legacyID, email, deviceID string, destPhoneID uint64) string {
+	if email == "" {
+		return defaultID
+	}
+	if gl.Override != nil && isSameGooglePhoneLogin(gl.Override, email, legacyID, deviceID, destPhoneID) {
+		return string(gl.Override.ID)
+	}
+	for _, existing := range gl.User.GetUserLogins() {
+		if isSameGooglePhoneLogin(existing, email, legacyID, deviceID, destPhoneID) {
+			return string(existing.ID)
+		}
+	}
+	return defaultID
+}
+
+func isSameGooglePhoneLogin(ul *bridgev2.UserLogin, email, legacyID, deviceID string, destPhoneID uint64) bool {
+	if !strings.EqualFold(googleLoginEmail(ul), email) {
+		return false
+	}
+	meta, ok := ul.Metadata.(*UserLoginMetadata)
+	if !ok || meta == nil {
+		return false
+	}
+	stored := meta.GetPhoneDeviceID()
+	if deviceID != "" {
+		if stored != "" {
+			return strings.EqualFold(stored, deviceID)
+		}
+		return legacyID != "" && strings.EqualFold(string(ul.ID), legacyID)
+	}
+	return destPhoneID != 0 && meta.Session != nil && meta.Session.DestPhoneID == destPhoneID
+}
+
+func (gc *GMConnector) finishLogin(ctx context.Context, user *bridgev2.User, client *libgm.Client, qr bool, phoneID, remoteName, deviceID string) (*bridgev2.LoginStep, error) {
 	client.Disconnect()
 	loginID := networkid.UserLoginID(phoneID)
 	var idPrefix string
@@ -446,8 +504,9 @@ func (gc *GMConnector) finishLogin(ctx context.Context, user *bridgev2.User, cli
 		ID:         loginID,
 		RemoteName: remoteName,
 		Metadata: &UserLoginMetadata{
-			Session:  client.AuthData,
-			IDPrefix: idPrefix,
+			Session:       client.AuthData,
+			PhoneDeviceID: deviceID,
+			IDPrefix:      idPrefix,
 		},
 	}, &bridgev2.NewLoginParams{
 		DeleteOnConflict: true,

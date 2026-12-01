@@ -119,8 +119,10 @@ type UserLoginMetadata struct {
 	SIMMetadata        map[string]*gmproto.SIMCard `json:"sim_metadata"`
 	Settings           UserSettings                `json:"settings"`
 	PhoneCheckedAt     jsontime.Unix               `json:"phone_checked_at,omitzero"`
+	PhoneDeviceID      string                      `json:"phone_device_id,omitempty"`
 	IDPrefix           string                      `json:"id_prefix"`
 	PushKeys           *PushKeys                   `json:"push_keys"`
+	LoggedInAt         jsontime.Unix               `json:"logged_in_at,omitzero"`
 
 	ChatListSynced bool `json:"chat_list_synced,omitempty"`
 }
@@ -182,10 +184,36 @@ func (ulm *UserLoginMetadata) CopyFrom(other any) {
 	if !ok || otherULM == nil {
 		panic(fmt.Errorf("invalid type %T provided to UserLoginMetadata.CopyFrom", other))
 	}
+	if otherULM == ulm {
+		return
+	}
 	ulm.lock.Lock()
 	defer ulm.lock.Unlock()
 	ulm.Session = otherULM.Session
+	if otherULM.PhoneDeviceID != "" {
+		ulm.PhoneDeviceID = otherULM.PhoneDeviceID
+	}
 	ulm.ChatListSynced = otherULM.ChatListSynced
+}
+
+func (ulm *UserLoginMetadata) GetPhoneDeviceID() string {
+	ulm.lock.RLock()
+	defer ulm.lock.RUnlock()
+	return ulm.PhoneDeviceID
+}
+
+func (ulm *UserLoginMetadata) SetPhoneDeviceID(id string) bool {
+	id = strings.ToLower(id)
+	if id == "" {
+		return false
+	}
+	ulm.lock.Lock()
+	defer ulm.lock.Unlock()
+	if ulm.PhoneDeviceID == id {
+		return false
+	}
+	ulm.PhoneDeviceID = id
+	return true
 }
 
 func (ulm *UserLoginMetadata) MarshalJSON() ([]byte, error) {
@@ -206,9 +234,11 @@ func (ulm *UserLoginMetadata) clearUnlocked() {
 	ulm.SelfParticipantIDs = nil
 	ulm.SIMMetadata = nil
 	ulm.Settings = UserSettings{}
+	ulm.PhoneDeviceID = ""
 	ulm.IDPrefix = ""
 	ulm.PushKeys = nil
 	ulm.ChatListSynced = false
+	ulm.LoggedInAt = jsontime.Unix{}
 }
 
 func (ulm *UserLoginMetadata) AddSelfParticipantID(id string) bool {
