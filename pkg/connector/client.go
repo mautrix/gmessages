@@ -100,6 +100,7 @@ type GMClient struct {
 
 	messageQueue     chan *libgm.WrappedMessage
 	stopMessageQueue atomic.Pointer[context.CancelFunc]
+	stopChatListSync atomic.Pointer[context.CancelFunc]
 
 	contactsFetchLock  sync.Mutex
 	contactsFetch      *contactFetch
@@ -268,6 +269,9 @@ func (gc *GMClient) Disconnect() {
 	gc.SwitchedToGoogleLogin = false
 	gc.ready = false
 	gc.browserInactiveType = ""
+	if cancel := gc.stopChatListSync.Swap(nil); cancel != nil {
+		(*cancel)()
+	}
 	gc.lastAggressiveSetActive.Store(0)
 	gc.aggressiveSetActiveStreak.Store(0)
 	gc.aggressiveSetActiveGen.Add(1)
