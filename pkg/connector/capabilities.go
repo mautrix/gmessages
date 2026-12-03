@@ -39,6 +39,7 @@ var generalCaps = &bridgev2.NetworkGeneralCapabilities{
 		CheckInterval: 1 * time.Minute,
 	},
 	Provisioning: bridgev2.ProvisioningCapabilities{
+		ImagePackImport: true,
 		ResolveIdentifier: bridgev2.ResolveIdentifierCapabilities{
 			CreateDM:    true,
 			LookupPhone: false, // There's no lookup, you can just DM any phone number
@@ -155,6 +156,10 @@ var rcsCaps = &event.RoomFeatures{
 			Caption:   event.CapLevelRejected,
 			MaxSize:   MaxFileSize,
 		},
+		event.CapMsgSticker: {
+			MimeTypes: imageMimes,
+			MaxSize:   MaxFileSize,
+		},
 	},
 	State: event.StateFeatureMap{
 		event.StateRoomName.Type: {Level: event.CapLevelFullySupported},
@@ -203,6 +208,10 @@ var smsCaps = &event.RoomFeatures{
 		event.CapMsgGIF: {
 			MimeTypes: gifMimes,
 			Caption:   event.CapLevelFullySupported,
+			MaxSize:   MaxFileSize,
+		},
+		event.CapMsgSticker: {
+			MimeTypes: imageMimes,
 			MaxSize:   MaxFileSize,
 		},
 	},
