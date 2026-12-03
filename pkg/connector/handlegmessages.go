@@ -1734,10 +1734,11 @@ func (gc *GMClient) convertGoogleMedia(
 		}
 		content.MSC3245Voice = &event.MSC3245Voice{}
 	}
-	if gc.Main.directMedia && msg.MediaID != "" && dbMeta.MediaPartID != "" && content.Info.MimeType != "" && !needAudioConvert {
+	if directMIME := cmp.Or(content.Info.MimeType, senderMime); gc.Main.directMedia && msg.MediaID != "" && dbMeta.MediaPartID != "" && directMIME != "" && !needAudioConvert {
 		directID := encodeDirectMediaID(gc.UserLogin.ID, messageID, dbMeta.MediaPartID, msg.MediaID)
 		content.URL, content.File, mainErr = portal.Bridge.GenerateContentURI(ctx, portal.MXID, directID)
 		if mainErr == nil {
+			content.Info.MimeType = directMIME
 			dbMeta.MediaKey, dbMeta.MediaMIME = msg.DecryptionKey, content.Info.MimeType
 			dbMeta.MediaIDs = []string{msg.MediaID}
 			content.Info.Size = int(msg.Size)
