@@ -102,10 +102,13 @@ type GMClient struct {
 	stopMessageQueue atomic.Pointer[context.CancelFunc]
 
 	contactsFetchLock  sync.Mutex
+	contactsFetch      *contactFetch
 	contactsLock       sync.RWMutex
 	contactsFetchedAt  time.Time
 	cachedContacts     []*gmproto.Contact
 	contactsByNumber   map[string]*gmproto.Contact
+	contactsNextPage   string
+	contactPageTokens  map[string]struct{}
 	contactsRefreshing atomic.Bool
 
 	stickerLock           sync.Mutex
