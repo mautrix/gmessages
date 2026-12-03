@@ -880,6 +880,15 @@ func (m *MessageEvent) GetChatInfo(ctx context.Context, portal *bridgev2.Portal)
 		}
 		m.g.chatInfoFetchFailed.Set(m.ConversationID, time.Now())
 	}
+	phone := m.GetSomeKindOfGroupID().GetMaybePhoneNumber()
+	if phone != "" {
+		m.g.dmsLock.Lock()
+		existingDM := m.g.dmsByPhone[normalizeIdentifier(&gmproto.SmallInfo{Number: phone})]
+		m.g.dmsLock.Unlock()
+		if existingDM != nil && existingDM.PortalID != portal.ID {
+			return nil, fmt.Errorf("phone didn't return conversation info and %s already has a DM portal", existingDM.PortalID)
+		}
+	}
 	zerolog.Ctx(ctx).Warn().Msg("Phone didn't return conversation info, creating portal with only message info")
 	info := &bridgev2.ChatInfo{
 		Members: &bridgev2.ChatMemberList{
@@ -890,7 +899,7 @@ func (m *MessageEvent) GetChatInfo(ctx context.Context, portal *bridgev2.Portal)
 		CanBackfill: true,
 	}
 	sender := m.GetSender()
-	if m.GetSomeKindOfGroupID().GetMaybePhoneNumber() != "" && !sender.IsFromMe {
+	if phone != "" && !sender.IsFromMe {
 		ghost, err := m.g.Main.br.GetGhostByID(ctx, sender.Sender)
 		if err != nil {
 			return nil, err
