@@ -17,9 +17,12 @@ device_meta:
 # Should the bridge aggressively set itself as the active device if the user opens Google Messages in a browser?
 # If this is disabled, the user must manually use the `set-active` command to reactivate the bridge.
 aggressive_reconnect: false
-# Number of recent inbox and archived chats to sync when connecting to Google Messages.
-# All other chats are also synced once per login.
+# Number of inbox chats to sync once after logging in. Set to -1 to sync all inbox chats.
+# The 25 most recent inbox chats are also synced on every connection.
 initial_chat_sync_count: 25
+# Number of archived chats to sync once after logging in. Set to -1 to sync all archived chats.
+# If this is not 0, the 25 most recent archived chats are also synced on every connection.
+initial_archive_sync_count: 0
 # Interval at which to ping the phone to check if it's still connected.
 ping_interval: 20m
 # How many ping timeouts should happen before a bridge state update is sent?
