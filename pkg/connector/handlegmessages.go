@@ -834,6 +834,7 @@ var (
 	_ bridgev2.RemoteEventWithTimestamp       = (*MessageEvent)(nil)
 	_ bridgev2.RemoteEventWithStreamOrder     = (*MessageEvent)(nil)
 	_ bridgev2.RemoteChatResyncBackfillBundle = (*MessageEvent)(nil)
+	_ bridgev2.RemoteChatResyncWithInfo       = (*MessageEvent)(nil)
 )
 
 func (m *MessageEvent) GetType() bridgev2.RemoteEventType {
@@ -869,6 +870,25 @@ func (m *MessageEvent) ShouldCreatePortal() bool {
 	default:
 		return false
 	}
+}
+
+func (m *MessageEvent) GetChatInfo(ctx context.Context, portal *bridgev2.Portal) (*bridgev2.ChatInfo, error) {
+	if failedAt, failed := m.g.chatInfoFetchFailed.Get(m.ConversationID); !failed || time.Since(failedAt) > chatInfoFetchCooldown {
+		info, err := m.g.GetChatInfo(ctx, portal)
+		if !errors.Is(err, libgm.ErrPhoneNotResponding) {
+			return info, err
+		}
+		m.g.chatInfoFetchFailed.Set(m.ConversationID, time.Now())
+	}
+	zerolog.Ctx(ctx).Warn().Msg("Phone didn't return conversation info, creating portal with only message info")
+	return &bridgev2.ChatInfo{
+		Members: &bridgev2.ChatMemberList{
+			MemberMap: map[networkid.UserID]bridgev2.ChatMember{
+				"": {EventSender: bridgev2.EventSender{IsFromMe: true}},
+			},
+		},
+		CanBackfill: true,
+	}, nil
 }
 
 // Flag incoming messages younger than this as latest such that we skip them during the backfill
