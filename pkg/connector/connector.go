@@ -33,6 +33,7 @@ type GMConnector struct {
 	Config Config
 
 	browserDetails *gmproto.BrowserDetails
+	directMedia    bool
 }
 
 var _ bridgev2.NetworkConnector = (*GMConnector)(nil)
