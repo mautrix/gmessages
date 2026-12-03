@@ -39,11 +39,12 @@ func (c *Client) DeleteConversation(ctx context.Context, conversationID, phone s
 	return err
 }
 
-func (c *Client) ListContacts(ctx context.Context) (*gmproto.ListContactsResponse, error) {
+func (c *Client) ListContacts(ctx context.Context, pageToken string) (*gmproto.ListContactsResponse, error) {
 	payload := &gmproto.ListContactsRequest{
-		I1: 1,
-		I2: 350,
-		I3: 50,
+		PageToken: pageToken,
+		I1:        1,
+		I2:        350,
+		I3:        50,
 	}
 	actionType := gmproto.ActionType_LIST_CONTACTS
 	return typedResponse[*gmproto.ListContactsResponse](c.getSessionHandler().sendMessage(ctx, actionType, payload))
@@ -104,6 +105,21 @@ func (c *Client) GetContactThumbnail(ctx context.Context, contactIDs ...string) 
 func (c *Client) UpdateConversation(ctx context.Context, payload *gmproto.UpdateConversationRequest) (*gmproto.UpdateConversationResponse, error) {
 	actionType := gmproto.ActionType_UPDATE_CONVERSATION
 	return typedResponse[*gmproto.UpdateConversationResponse](c.getSessionHandler().sendUserMessage(ctx, actionType, payload))
+}
+
+func (c *Client) LeaveRCSGroup(ctx context.Context, payload *gmproto.LeaveRCSGroupRequest) (*gmproto.LeaveRCSGroupResponse, error) {
+	actionType := gmproto.ActionType_LEAVE_RCS_GROUP
+	return typedResponse[*gmproto.LeaveRCSGroupResponse](c.getSessionHandler().sendUserMessage(ctx, actionType, payload))
+}
+
+func (c *Client) AddParticipantToRCSGroup(ctx context.Context, payload *gmproto.AddParticipantToRCSGroupRequest) (*gmproto.AddParticipantToRCSGroupResponse, error) {
+	actionType := gmproto.ActionType_ADD_PARTICIPANT_TO_RCS_GROUP
+	return typedResponse[*gmproto.AddParticipantToRCSGroupResponse](c.getSessionHandler().sendUserMessage(ctx, actionType, payload))
+}
+
+func (c *Client) RemoveParticipantFromRCSGroup(ctx context.Context, payload *gmproto.RemoveParticipantFromRCSGroupRequest) (*gmproto.RemoveParticipantFromRCSGroupResponse, error) {
+	actionType := gmproto.ActionType_REMOVE_PARTICIPANT_FROM_RCS_GROUP
+	return typedResponse[*gmproto.RemoveParticipantFromRCSGroupResponse](c.getSessionHandler().sendUserMessage(ctx, actionType, payload))
 }
 
 func (c *Client) SendReaction(ctx context.Context, payload *gmproto.SendReactionRequest) (*gmproto.SendReactionResponse, error) {

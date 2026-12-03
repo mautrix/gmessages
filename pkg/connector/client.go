@@ -103,11 +103,18 @@ type GMClient struct {
 	stopChatListSync atomic.Pointer[context.CancelFunc]
 
 	contactsFetchLock  sync.Mutex
+	contactsFetch      *contactFetch
 	contactsLock       sync.RWMutex
 	contactsFetchedAt  time.Time
 	cachedContacts     []*gmproto.Contact
 	contactsByNumber   map[string]*gmproto.Contact
+	contactsNextPage   string
+	contactPageTokens  map[string]struct{}
 	contactsRefreshing atomic.Bool
+
+	stickerLock           sync.Mutex
+	stickerPacks          []*gmproto.StickerPack
+	stickerPacksFetchedAt time.Time
 }
 
 var _ bridgev2.NetworkAPI = &GMClient{}
@@ -291,6 +298,7 @@ func (gc *GMClient) NewClient() {
 			gc.UserLogin.Log.With().Str("component", "libgm").Logger(),
 			gc.Main.br.GetHTTPClientSettings(),
 		)
+		gc.Client.BrowserDetails = gc.Main.browserDetails
 		gc.Client.SetPingInterval(gc.Main.Config.PingInterval)
 		gc.Client.SetAlertTimeoutCount(gc.Main.Config.AlertTimeoutCount)
 		gc.Client.SetDataReceiveCheckInterval(gc.Main.Config.DataReceiveCheckInterval)
