@@ -1021,10 +1021,9 @@ func (gc *GMClient) getChatInfoWithFetch(ctx context.Context, conversationID str
 		log.Warn().AnErr("fetch_error", err).Msg("Failed to fetch conversation info on cache miss")
 		return nil
 	}
+	gc.chatInfoFetchFailed.Delete(conversationID)
 	gc.chatInfoCache.Set(conversationID, conv)
-	if _, failedBefore := gc.chatInfoFetchFailed.Pop(conversationID); failedBefore {
-		go gc.syncConversation(context.WithoutCancel(ctx), conv, "fetch")
-	}
+	go gc.syncConversation(context.WithoutCancel(ctx), conv, "fetch")
 	return conv
 }
 
