@@ -881,14 +881,29 @@ func (m *MessageEvent) GetChatInfo(ctx context.Context, portal *bridgev2.Portal)
 		m.g.chatInfoFetchFailed.Set(m.ConversationID, time.Now())
 	}
 	zerolog.Ctx(ctx).Warn().Msg("Phone didn't return conversation info, creating portal with only message info")
-	return &bridgev2.ChatInfo{
+	info := &bridgev2.ChatInfo{
 		Members: &bridgev2.ChatMemberList{
 			MemberMap: map[networkid.UserID]bridgev2.ChatMember{
 				"": {EventSender: bridgev2.EventSender{IsFromMe: true}},
 			},
 		},
 		CanBackfill: true,
-	}, nil
+	}
+	sender := m.GetSender()
+	if m.GetSomeKindOfGroupID().GetMaybePhoneNumber() != "" && !sender.IsFromMe {
+		ghost, err := m.g.Main.br.GetGhostByID(ctx, sender.Sender)
+		if err != nil {
+			return nil, err
+		}
+		info.Type = ptr.Ptr(database.RoomTypeDM)
+		info.Name = bridgev2.DefaultChatName
+		info.Members.IsFull = true
+		info.Members.MemberMap[sender.Sender] = bridgev2.ChatMember{
+			EventSender: sender,
+			UserInfo:    m.g.wrapParticipantInfo(ctx, ghost, m.GetSenderParticipant()),
+		}
+	}
+	return info, nil
 }
 
 // Flag incoming messages younger than this as latest such that we skip them during the backfill
@@ -1006,8 +1021,10 @@ func (gc *GMClient) getChatInfoWithFetch(ctx context.Context, conversationID str
 		log.Warn().AnErr("fetch_error", err).Msg("Failed to fetch conversation info on cache miss")
 		return nil
 	}
-	gc.chatInfoFetchFailed.Delete(conversationID)
 	gc.chatInfoCache.Set(conversationID, conv)
+	if _, failedBefore := gc.chatInfoFetchFailed.Pop(conversationID); failedBefore {
+		go gc.syncConversation(context.WithoutCancel(ctx), conv, "fetch")
+	}
 	return conv
 }
 
