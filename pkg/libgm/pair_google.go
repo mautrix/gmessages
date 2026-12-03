@@ -475,6 +475,7 @@ func (c *Client) StartGaiaPairing(ctx, bgCtx context.Context) (string, *PairingS
 			}
 			if newest != nil &&
 				newest.UnknownTS > c.AuthData.DestPhoneID &&
+				(c.AuthData.DestPairedAt.IsZero() || newest.UnknownTS > uint64(c.AuthData.DestPairedAt.UnixMilli())) &&
 				newest.LastSeen.Unix() > 0 &&
 				time.Since(newest.LastSeen) <= GaiaPhoneInactiveAfter {
 				zerolog.Ctx(ctx).Info().
@@ -600,6 +601,7 @@ func (c *Client) FinishGaiaPairing(ctx context.Context, ps *PairingSession) (str
 	}
 	c.AuthData.PairingID = ps.UUID
 	c.AuthData.DestPhoneID = ps.DestRegDevice.UnknownTS
+	c.AuthData.DestPairedAt = time.Now()
 	if rawFinishData := finishResp.GetUnknownBytes(); len(rawFinishData) > 0 {
 		finishData, err := decryptGaiaFinishData(c.AuthData.RequestCrypto.AESKey, rawFinishData)
 		if err != nil {

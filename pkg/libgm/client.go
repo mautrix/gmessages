@@ -42,10 +42,11 @@ type AuthData struct {
 	// Unknown encryption key, not used for anything
 	WebEncryptionKey []byte `json:"web_encryption_key,omitempty"`
 
-	SessionID   uuid.UUID `json:"session_id,omitempty"`
-	DestRegID   uuid.UUID `json:"dest_reg_id,omitempty"`
-	DestPhoneID uint64    `json:"dest_phone_id,omitempty"`
-	PairingID   uuid.UUID `json:"pairing_id,omitempty"`
+	SessionID    uuid.UUID `json:"session_id,omitempty"`
+	DestRegID    uuid.UUID `json:"dest_reg_id,omitempty"`
+	DestPhoneID  uint64    `json:"dest_phone_id,omitempty"`
+	DestPairedAt time.Time `json:"dest_paired_at,omitzero"`
+	PairingID    uuid.UUID `json:"pairing_id,omitempty"`
 
 	Cookies     map[string]string `json:"cookies,omitempty"`
 	CookiesLock sync.RWMutex      `json:"-"`
@@ -71,6 +72,7 @@ func (ad *AuthData) CopyForRepair() *AuthData {
 	newAD.Cookies = maps.Clone(ad.Cookies)
 	ad.CookiesLock.RUnlock()
 	newAD.DestPhoneID = ad.DestPhoneID
+	newAD.DestPairedAt = ad.DestPairedAt
 	return newAD
 }
 
