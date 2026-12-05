@@ -56,7 +56,6 @@ func parsePaginationCursor(cursor networkid.PaginationCursor) (*gmproto.Cursor, 
 
 type backfillBundleData struct {
 	LatestMessageID string
-	NewestUpdate    bool
 }
 
 // Allow messages that pre-date the anchor message if they are: sent by us and within this timeframe,
@@ -99,19 +98,10 @@ func (gc *GMClient) FetchMessages(ctx context.Context, params bridgev2.FetchMess
 		}
 	}
 	var latestMessageID string
-	var fromNewestUpdate bool
 	if bundle, ok := params.BundledData.(*backfillBundleData); ok && params.Forward {
 		latestMessageID = bundle.LatestMessageID
-		fromNewestUpdate = bundle.NewestUpdate
 	}
 	resp, err := gc.Client.FetchMessages(ctx, convID, int64(params.Count), cursor)
-	if params.Forward {
-		gc.conversationMetaLock.Lock()
-		if meta := gc.conversationMeta[convID]; meta != nil {
-			meta.newestFetchFailed = err != nil && fromNewestUpdate
-		}
-		gc.conversationMetaLock.Unlock()
-	}
 	if err != nil {
 		return nil, err
 	}
