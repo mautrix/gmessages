@@ -713,6 +713,9 @@ func (evt *GMChatResync) ShouldCreatePortal() bool {
 
 func (evt *GMChatResync) GetBundledBackfillData() any {
 	if evt.AllowBackfill {
+		if evt.gen != 0 {
+			return &backfillBundleData{NewestUpdate: true}
+		}
 		return nil
 	}
 	return &backfillBundleData{LatestMessageID: evt.Conv.LatestMessageID}
@@ -785,7 +788,7 @@ func (evt *GMChatResync) supersededByNewerUpdate() bool {
 	}
 	evt.g.conversationMetaLock.Lock()
 	defer evt.g.conversationMetaLock.Unlock()
-	return evt.Conv.LastMessageTimestamp < evt.meta.newestConvTS
+	return evt.Conv.LastMessageTimestamp < evt.meta.newestConvTS && !evt.meta.newestFetchFailed
 }
 
 func (gc *GMClient) latestMessagesWereQueued(conv *gmproto.Conversation, latestMessage *database.Message) bool {

@@ -42,6 +42,7 @@ type conversationMeta struct {
 	cancelPendingBackfill atomic.Pointer[context.CancelFunc]
 	resyncGen             atomic.Uint64
 	newestConvTS          int64
+	newestFetchFailed     bool
 	unread                bool
 	readUpTo              string
 	readUpToTS            time.Time
