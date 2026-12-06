@@ -63,6 +63,7 @@ func isCredentialError(err error) bool {
 	var httpErr events.HTTPError
 	return errors.Is(err, events.ErrInvalidCredentials) ||
 		errors.Is(err, events.ErrRequestedEntityNotFound) ||
+		errors.Is(err, libgm.ErrResponseWasAccountChange) ||
 		(errors.As(err, &httpErr) && httpErr.Resp.StatusCode == http.StatusUnauthorized)
 }
 

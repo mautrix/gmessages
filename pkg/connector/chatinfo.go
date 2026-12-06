@@ -251,7 +251,7 @@ func (gc *GMClient) updateGhostAvatar(ctx context.Context, ghost *bridgev2.Ghost
 		return false, err
 	}
 	resp, err := gc.Client.GetParticipantThumbnail(ctx, participantID)
-	if errors.Is(err, libgm.ErrPhoneNotResponding) {
+	if errors.Is(err, libgm.ErrPhoneNotResponding) || errors.Is(err, libgm.ErrResponseWasAccountChange) {
 		gc.avatarFetchTimedOutAt.Store(time.Now().UnixNano())
 	}
 	if err != nil {
