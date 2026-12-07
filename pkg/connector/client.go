@@ -27,6 +27,7 @@ import (
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/exsync"
 	"go.mau.fi/util/jsontime"
+	"golang.org/x/sync/singleflight"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/bridgev2/simplevent"
@@ -57,7 +58,10 @@ type GMClient struct {
 	Client    *libgm.Client
 	Meta      *UserLoginMetadata
 
-	fullMediaRequests *exsync.Set[fullMediaRequestKey]
+	fullMediaRequests          *exsync.Set[fullMediaRequestKey]
+	directMediaRefreshes       singleflight.Group
+	directMediaRefreshWaiters  *exsync.Map[fullMediaRequestKey, chan *gmproto.MediaContent]
+	directMediaRefreshFailures *exsync.Map[fullMediaRequestKey, directMediaRefreshFailure]
 
 	longPollingError       error
 	browserInactiveType    status.BridgeStateErrorCode
@@ -82,6 +86,10 @@ type GMClient struct {
 	pushStreamStart        atomic.Int64
 	avatarFetchTimedOutAt  atomic.Int64
 
+	lastAggressiveSetActive   atomic.Int64
+	aggressiveSetActiveStreak atomic.Int32
+	aggressiveSetActiveGen    atomic.Uint64
+
 	chatInfoCache        *exsync.Map[string, *gmproto.Conversation]
 	chatInfoFetchFailed  *exsync.Map[string, time.Time]
 	conversationMeta     map[string]*conversationMeta
@@ -98,11 +106,18 @@ type GMClient struct {
 	stopMessageQueue atomic.Pointer[context.CancelFunc]
 
 	contactsFetchLock  sync.Mutex
+	contactsFetch      *contactFetch
 	contactsLock       sync.RWMutex
 	contactsFetchedAt  time.Time
 	cachedContacts     []*gmproto.Contact
 	contactsByNumber   map[string]*gmproto.Contact
+	contactsNextPage   string
+	contactPageTokens  map[string]struct{}
 	contactsRefreshing atomic.Bool
+
+	stickerLock           sync.Mutex
+	stickerPacks          []*gmproto.StickerPack
+	stickerPacksFetchedAt time.Time
 }
 
 var _ bridgev2.NetworkAPI = &GMClient{}
@@ -127,6 +142,9 @@ func (gc *GMConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 		pendingSends:        make(map[networkid.TransactionID]pendingSend),
 		dmsByPhone:          make(map[string]*gmdb.DirectConversation),
 		dmsByConv:           make(map[networkid.PortalID]*gmdb.DirectConversation),
+
+		directMediaRefreshWaiters:  exsync.NewMap[fullMediaRequestKey, chan *gmproto.MediaContent](),
+		directMediaRefreshFailures: exsync.NewMap[fullMediaRequestKey, directMediaRefreshFailure](),
 
 		messageQueue: make(chan func(), 128),
 	}
@@ -257,6 +275,9 @@ func (gc *GMClient) Disconnect() {
 	gc.SwitchedToGoogleLogin = false
 	gc.ready = false
 	gc.browserInactiveType = ""
+	gc.lastAggressiveSetActive.Store(0)
+	gc.aggressiveSetActiveStreak.Store(0)
+	gc.aggressiveSetActiveGen.Add(1)
 	if cli := gc.Client; cli != nil {
 		cli.Disconnect()
 	}
@@ -280,6 +301,7 @@ func (gc *GMClient) NewClient() {
 			gc.UserLogin.Log.With().Str("component", "libgm").Logger(),
 			gc.Main.br.GetHTTPClientSettings(),
 		)
+		gc.Client.BrowserDetails = gc.Main.browserDetails
 		gc.Client.SetPingInterval(gc.Main.Config.PingInterval)
 		gc.Client.SetAlertTimeoutCount(gc.Main.Config.AlertTimeoutCount)
 		gc.Client.SetDataReceiveCheckInterval(gc.Main.Config.DataReceiveCheckInterval)

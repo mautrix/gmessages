@@ -335,6 +335,11 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 		gc.resetPushStream()
 		gc.browserInactiveType = GMBrowserInactive
 		becameInactive = true
+		if lastSetActive := gc.lastAggressiveSetActive.Load(); lastSetActive != 0 && time.Since(time.Unix(0, lastSetActive)) < aggressiveSetActiveTakeoverWindow {
+			gc.aggressiveSetActiveStreak.Add(1)
+		} else {
+			gc.aggressiveSetActiveStreak.Store(0)
+		}
 	case gmproto.AlertType_BROWSER_ACTIVE:
 		gc.resetPushStream()
 		wasInactive := gc.browserInactiveType != "" || !gc.ready
@@ -387,10 +392,12 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 		gc.resetPushStream()
 		gc.browserInactiveType = GMBrowserInactiveTimeout
 		becameInactive = true
+		gc.aggressiveSetActiveStreak.Store(0)
 	case gmproto.AlertType_BROWSER_INACTIVE_FROM_INACTIVITY:
 		gc.resetPushStream()
 		gc.browserInactiveType = GMBrowserInactiveInactivity
 		becameInactive = true
+		gc.aggressiveSetActiveStreak.Store(0)
 	case gmproto.AlertType_MOBILE_DATA_CONNECTION:
 		gc.mobileData = true
 	case gmproto.AlertType_MOBILE_WIFI_CONNECTION:
@@ -421,7 +428,7 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 	}
 	if becameInactive {
 		if gc.Main.Config.AggressiveReconnect {
-			go gc.aggressiveSetActive()
+			go gc.aggressiveSetActive(int(gc.aggressiveSetActiveStreak.Load()))
 		} /* else {
 			go gc.sendMarkdownBridgeAlert(ctx, true, "Google Messages was opened in another browser. Use `set-active` to reconnect the bridge.")
 		}*/
@@ -429,14 +436,29 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 	gc.sendConnectedIfChanged()
 }
 
-func (gc *GMClient) aggressiveSetActive() {
-	sleepTimes := []int{5, 10, 30}
-	for i := 0; i < 3; i++ {
-		sleep := time.Duration(sleepTimes[i]) * time.Second
+const (
+	aggressiveSetActiveTakeoverWindow = 2 * time.Minute
+	maxAggressiveSetActiveBackoff     = 30 * time.Minute
+)
+
+func (gc *GMClient) aggressiveSetActive(takeoverStreak int) {
+	gen := gc.aggressiveSetActiveGen.Add(1)
+	sleepTimes := []time.Duration{5 * time.Second, 10 * time.Second, 30 * time.Second}
+	if takeoverStreak > 0 {
+		sleepTimes[0] = min(sleepTimes[0]<<min(takeoverStreak, 10), maxAggressiveSetActiveBackoff)
+		gc.UserLogin.Log.Warn().
+			Int("takeover_streak", takeoverStreak).
+			Stringer("backoff", sleepTimes[0]).
+			Msg("Another browser keeps taking over the session, backing off before reactivating")
+	}
+	for _, sleep := range sleepTimes {
 		gc.UserLogin.Log.Info().
 			Int("sleep_seconds", int(sleep.Seconds())).
 			Msg("Aggressively reactivating bridge session after sleep")
 		time.Sleep(sleep)
+		if gc.aggressiveSetActiveGen.Load() != gen {
+			return
+		}
 		if gc.browserInactiveType == "" {
 			gc.UserLogin.Log.Info().Msg("Bridge session became active on its own, not reactivating")
 			return
@@ -446,7 +468,8 @@ func (gc *GMClient) aggressiveSetActive() {
 		if err != nil {
 			gc.UserLogin.Log.Warn().Err(err).Msg("Failed to set self as active session")
 		} else {
-			break
+			gc.lastAggressiveSetActive.Store(time.Now().UnixNano())
+			return
 		}
 	}
 }
@@ -776,6 +799,9 @@ func (m *MessageUpdateEvent) ConvertEdit(ctx context.Context, portal *bridgev2.P
 			delete(existingPartMap, part.ID)
 			oldMeta := existingPart.Metadata.(*MessageMetadata)
 			newMeta := part.DBMetadata.(*MessageMetadata)
+			if m.g.Main.directMedia {
+				newMeta.inheritMediaIDs(oldMeta)
+			}
 			if (newMeta.MediaPending || newMeta.MediaFailed) && oldMeta.MediaID != "" && !oldMeta.MediaPending && !oldMeta.MediaFailed && (oldMeta.TextHash == "" || oldMeta.TextHash == newMeta.TextHash) {
 				zerolog.Ctx(ctx).Debug().
 					Str("part_id", string(part.ID)).
@@ -784,6 +810,9 @@ func (m *MessageUpdateEvent) ConvertEdit(ctx context.Context, portal *bridgev2.P
 					Msg("Not replacing already bridged media with unavailable update")
 				if !newMeta.MediaFailed {
 					newMeta.MediaID = oldMeta.MediaID
+					if m.g.Main.directMedia {
+						newMeta.MediaKey, newMeta.MediaMIME = oldMeta.MediaKey, oldMeta.MediaMIME
+					}
 				}
 				newMeta.MediaPending = false
 				newMeta.MediaFailed = false
@@ -1251,7 +1280,7 @@ func (dbm DBMessages) MessageWasEdited(new *gmproto.Message) (edited bool, chang
 			}
 			existingPartMeta := existingPart.Metadata.(*MessageMetadata)
 			subDict.Str("old_media_id", existingPartMeta.MediaID)
-			didChange = existingPartMeta.MediaID != bestMediaID
+			didChange = existingPartMeta.MediaID != bestMediaID && !slices.Contains(existingPartMeta.MediaIDs, bestMediaID)
 			subDict.Bool("did_change", didChange)
 		}
 		changes.Dict(part.GetActionMessageID(), subDict)
@@ -1314,6 +1343,7 @@ func (m *MessageEvent) HandleExisting(ctx context.Context, portal *bridgev2.Port
 	chatIDChanged := dbm[0].Room.ID != portal.ID
 	hasPendingMedia := dbm.HasPendingMedia()
 	updatedMediaIsComplete := !m.hasInProgressMedia()
+	result.SaveParts = m.adoptRefreshedMedia(dbm)
 	messageWasEdited, changes := dbm.MessageWasEdited(m.Message)
 	doMessageResync := chatIDChanged ||
 		existingMeta.GlobalMediaStatus != downloadPendingStatusMessage(newStatus) ||
@@ -1622,7 +1652,7 @@ func (gc *GMClient) ConvertGoogleMessage(ctx context.Context, portal *bridgev2.P
 				MsgType: event.MsgNotice,
 				Body:    fmt.Sprintf("Waiting for attachment %s", data.MediaContent.GetMediaName()),
 			}
-		} else if contentPtr, mediaID, isThumbnail, err := gc.convertGoogleMedia(ctx, portal, intent, data.MediaContent); err != nil {
+		} else if contentPtr, mediaID, isThumbnail, err := gc.convertGoogleMedia(ctx, portal, intent, m.MessageID, data.MediaContent, dbMeta); err != nil {
 			dbMeta.MediaFailed = isPermanentMediaError(err)
 			dbMeta.MediaPending = !dbMeta.MediaFailed
 			dbMeta.MediaID = mediaID
@@ -1637,7 +1667,8 @@ func (gc *GMClient) ConvertGoogleMessage(ctx context.Context, portal *bridgev2.P
 				Str("part_id", part.GetActionMessageID()).
 				Str("media_id", mediaID).
 				Bool("is_thumbnail", isThumbnail).
-				Msg("Reuploaded media from Google Messages")
+				Bool("direct_media", len(dbMeta.MediaKey) > 0).
+				Msg("Converted media from Google Messages")
 			if isThumbnail {
 				go gc.requestFullMedia(ctx, m.MessageID, part.GetActionMessageID())
 			}
@@ -1675,7 +1706,9 @@ func (gc *GMClient) convertGoogleMedia(
 	ctx context.Context,
 	portal *bridgev2.Portal,
 	intent bridgev2.MatrixAPI,
+	messageID string,
 	msg *gmproto.MediaContent,
+	dbMeta *MessageMetadata,
 ) (content *event.MessageEventContent, mediaID string, isThumbnail bool, mainErr error) {
 	content = &event.MessageEventContent{
 		MsgType: event.MsgFile,
@@ -1718,6 +1751,21 @@ func (gc *GMClient) convertGoogleMedia(
 			needAudioConvert = true
 		}
 		content.MSC3245Voice = &event.MSC3245Voice{}
+	}
+	if directMIME := cmp.Or(content.Info.MimeType, senderMime); gc.Main.directMedia && msg.MediaID != "" && dbMeta.MediaPartID != "" && directMIME != "" && !needAudioConvert {
+		directID := encodeDirectMediaID(gc.UserLogin.ID, messageID, dbMeta.MediaPartID, msg.MediaID)
+		content.URL, content.File, mainErr = portal.Bridge.GenerateContentURI(ctx, portal.MXID, directID)
+		if mainErr == nil {
+			content.Info.MimeType = directMIME
+			dbMeta.MediaKey, dbMeta.MediaMIME = msg.DecryptionKey, content.Info.MimeType
+			dbMeta.MediaIDs = []string{msg.MediaID}
+			content.Info.Size = int(msg.Size)
+			if !strings.ContainsRune(content.Body, '.') {
+				content.Body += exmime.ExtensionFromMimetype(content.Info.MimeType)
+			}
+			return content, msg.MediaID, false, nil
+		}
+		zerolog.Ctx(ctx).Warn().Err(mainErr).Msg("Failed to generate direct media URI, falling back to reupload")
 	}
 	requireFile := content.Info.MimeType == "" || needAudioConvert
 	mediaID = cmp.Or(msg.MediaID, msg.ThumbnailMediaID)
