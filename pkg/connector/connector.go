@@ -39,6 +39,7 @@ type GMConnector struct {
 var _ bridgev2.NetworkConnector = (*GMConnector)(nil)
 
 func (gc *GMConnector) Init(bridge *bridgev2.Bridge) {
+	initCapsOnce.Do(initCaps)
 	gc.DB = gmdb.New(bridge.ID, bridge.DB.Database, bridge.Log.With().Str("db_section", "gmessages").Logger())
 	gc.br = bridge
 
