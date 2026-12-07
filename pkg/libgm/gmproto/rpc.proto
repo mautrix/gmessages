@@ -60,6 +60,7 @@ message OutgoingRPCMessage {
     message Auth {
         string requestID = 1;
 
+        string network = 3;
         bytes tachyonAuthToken = 6;
         authentication.ConfigVersion configVersion = 7;
     }

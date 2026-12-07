@@ -941,6 +941,7 @@ func (x *IncomingRPCMessage_GDittoSource) GetDeviceID() int32 {
 type OutgoingRPCMessage_Auth struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	RequestID        string                 `protobuf:"bytes,1,opt,name=requestID,proto3" json:"requestID,omitempty"`
+	Network          string                 `protobuf:"bytes,3,opt,name=network,proto3" json:"network,omitempty"`
 	TachyonAuthToken []byte                 `protobuf:"bytes,6,opt,name=tachyonAuthToken,proto3" json:"tachyonAuthToken,omitempty"`
 	ConfigVersion    *ConfigVersion         `protobuf:"bytes,7,opt,name=configVersion,proto3" json:"configVersion,omitempty"`
 	unknownFields    protoimpl.UnknownFields
@@ -980,6 +981,13 @@ func (*OutgoingRPCMessage_Auth) Descriptor() ([]byte, []int) {
 func (x *OutgoingRPCMessage_Auth) GetRequestID() string {
 	if x != nil {
 		return x.RequestID
+	}
+	return ""
+}
+
+func (x *OutgoingRPCMessage_Auth) GetNetwork() string {
+	if x != nil {
+		return x.Network
 	}
 	return ""
 }
@@ -1212,15 +1220,16 @@ const file_rpc_proto_rawDesc = "" +
 	"\x05bool2\x18\a \x01(\bR\x05bool2\x12$\n" +
 	"\rencryptedData\x18\b \x01(\fR\rencryptedData\x12\x14\n" +
 	"\x05bool3\x18\t \x01(\bR\x05bool3\x12&\n" +
-	"\x0eencryptedData2\x18\v \x01(\fR\x0eencryptedData2\"\xb9\x05\n" +
+	"\x0eencryptedData2\x18\v \x01(\fR\x0eencryptedData2\"\xd3\x05\n" +
 	"\x12OutgoingRPCMessage\x12.\n" +
 	"\x06mobile\x18\x01 \x01(\v2\x16.authentication.DeviceR\x06mobile\x120\n" +
 	"\x04data\x18\x02 \x01(\v2\x1c.rpc.OutgoingRPCMessage.DataR\x04data\x120\n" +
 	"\x04auth\x18\x03 \x01(\v2\x1c.rpc.OutgoingRPCMessage.AuthR\x04auth\x12\x10\n" +
 	"\x03TTL\x18\x05 \x01(\x03R\x03TTL\x126\n" +
-	"\x13destRegistrationIDs\x18\t \x03(\tB\x04\x80\xb5\x18\x01R\x13destRegistrationIDs\x1a\x95\x01\n" +
+	"\x13destRegistrationIDs\x18\t \x03(\tB\x04\x80\xb5\x18\x01R\x13destRegistrationIDs\x1a\xaf\x01\n" +
 	"\x04Auth\x12\x1c\n" +
-	"\trequestID\x18\x01 \x01(\tR\trequestID\x12*\n" +
+	"\trequestID\x18\x01 \x01(\tR\trequestID\x12\x18\n" +
+	"\anetwork\x18\x03 \x01(\tR\anetwork\x12*\n" +
 	"\x10tachyonAuthToken\x18\x06 \x01(\fR\x10tachyonAuthToken\x12C\n" +
 	"\rconfigVersion\x18\a \x01(\v2\x1d.authentication.ConfigVersionR\rconfigVersion\x1a\xac\x02\n" +
 	"\x04Data\x12\x1c\n" +

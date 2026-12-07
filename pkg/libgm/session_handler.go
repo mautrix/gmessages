@@ -317,6 +317,7 @@ func (s *SessionHandler) buildMessage(params SendMessageParams) (string, proto.M
 		},
 		Auth: &gmproto.OutgoingRPCMessage_Auth{
 			RequestID:        requestID,
+			Network:          s.client.AuthData.AuthNetwork(),
 			TachyonAuthToken: s.client.AuthData.TachyonAuthToken,
 			ConfigVersion:    util.ConfigMessage,
 		},
@@ -327,7 +328,7 @@ func (s *SessionHandler) buildMessage(params SendMessageParams) (string, proto.M
 	}
 	if params.CustomTTL != 0 {
 		message.TTL = params.CustomTTL
-	} else if !params.OmitTTL {
+	} else if !params.OmitTTL && !s.client.AuthData.IsGoogleAccount() {
 		message.TTL = s.client.AuthData.TachyonTTL
 	}
 	var encryptedData, unencryptedData []byte
