@@ -336,9 +336,10 @@ func (gc *GMClient) syncConversation(ctx context.Context, v *gmproto.Conversatio
 	var gen uint64
 	if allowBackfill {
 		gc.conversationMetaLock.Lock()
+		gen = meta.resyncGen.Add(1)
 		if v.LastMessageTimestamp >= meta.newestConvTS {
 			meta.newestConvTS = v.LastMessageTimestamp
-			gen = meta.resyncGen.Add(1)
+			meta.newestGen.Store(gen)
 		}
 		gc.conversationMetaLock.Unlock()
 	}
@@ -746,7 +747,7 @@ func (evt *GMChatResync) GetChatInfo(ctx context.Context, portal *bridgev2.Porta
 func (evt *GMChatResync) CheckNeedsBackfill(ctx context.Context, latestMessage *database.Message) (bool, error) {
 	if !evt.AllowBackfill {
 		return false, nil
-	} else if evt.meta != nil && evt.gen != 0 && evt.meta.resyncGen.Load() != evt.gen {
+	} else if evt.meta != nil && evt.gen != 0 && evt.meta.newestGen.Load() != evt.gen {
 		zerolog.Ctx(ctx).Debug().
 			Str("conv_latest_message_id", evt.Conv.LatestMessageID).
 			Msg("Not backfilling chat as a newer conversation update was received")

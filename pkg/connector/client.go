@@ -42,6 +42,7 @@ type conversationMeta struct {
 	markedSpamAt          time.Time
 	cancelPendingBackfill atomic.Pointer[context.CancelFunc]
 	resyncGen             atomic.Uint64
+	newestGen             atomic.Uint64
 	newestConvTS          int64
 	unread                bool
 	readUpTo              string
