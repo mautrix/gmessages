@@ -133,6 +133,13 @@ func (gc *GMClient) wrapChatInfo(ctx context.Context, conv *gmproto.Conversation
 			Redact:        ptr.Ptr(0),
 		},
 	}
+	if conv.IsGroupChat && conv.Type == gmproto.ConversationType_RCS {
+		self := members.MemberMap[""]
+		self.PowerLevel = ptr.Ptr(75)
+		members.MemberMap[""] = self
+		members.PowerLevels.Invite = ptr.Ptr(50)
+		members.PowerLevels.Kick = ptr.Ptr(50)
+	}
 	hasSelf := false
 	nonSelfNumbers := make(exmaps.Set[string])
 	thumbs := &participantThumbnails{}
@@ -254,7 +261,7 @@ func (gc *GMClient) shouldUpdateGhostAvatar(meta *GhostMetadata, contactID, phon
 func (gc *GMClient) getParticipantThumbnails(ctx context.Context, thumbs *participantThumbnails) (map[string][]byte, error) {
 	thumbs.once.Do(func() {
 		resp, err := gc.Client.GetParticipantThumbnail(ctx, thumbs.ids...)
-		if errors.Is(err, libgm.ErrPhoneNotResponding) {
+		if errors.Is(err, libgm.ErrPhoneNotResponding) || errors.Is(err, libgm.ErrResponseWasAccountChange) {
 			gc.avatarFetchTimedOutAt.Store(time.Now().UnixNano())
 		}
 		if err != nil {

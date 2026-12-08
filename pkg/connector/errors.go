@@ -66,6 +66,16 @@ func isCredentialError(err error) bool {
 		(errors.As(err, &httpErr) && httpErr.Resp.StatusCode == http.StatusUnauthorized)
 }
 
+func isUncertainSendError(err error) bool {
+	var httpErr events.HTTPError
+	if errors.As(err, &httpErr) {
+		return httpErr.Resp.StatusCode >= 500
+	}
+	return errors.Is(err, libgm.ErrPhoneNotResponding) ||
+		errors.Is(err, libgm.ErrConnectionClosed) ||
+		errors.Is(err, libgm.ErrNoServerResponse)
+}
+
 // wrapSendError turns an error from a Google Messages request made while handling a Matrix event into a message status.
 func wrapSendError(err error) error {
 	if err == nil || errors.As(err, &bridgev2.MessageStatus{}) {
@@ -86,6 +96,12 @@ func wrapSendError(err error) error {
 			WithSendNotice(true)
 	case errors.Is(err, libgm.ErrClientIsNil):
 		return bridgev2.ErrNotLoggedIn
+	case errors.Is(err, libgm.ErrResponseWasAccountChange):
+		return bridgev2.WrapErrorInStatus(err).
+			WithMessage(PhoneRejectedRelinkMessage).
+			WithIsCertain(true).
+			WithStatus(event.MessageStatusFail).
+			WithSendNotice(true)
 	case isCredentialError(err):
 		return bridgev2.WrapErrorInStatus(err).
 			WithMessage("Unpaired from Google Messages, please re-link the connection").
@@ -97,6 +113,10 @@ func wrapSendError(err error) error {
 			WithMessage("Google Messages server returned an error").
 			WithErrorReason(event.MessageStatusNetworkError).
 			WithIsCertain(httpErr.Resp.StatusCode < 500).
+			WithSendNotice(true)
+	case errors.Is(err, libgm.ErrNoServerResponse):
+		return bridgev2.WrapErrorInStatus(err).
+			WithMessage("no response from Google Messages").
 			WithSendNotice(true)
 	default:
 		return bridgev2.WrapErrorInStatus(err).
@@ -112,6 +132,8 @@ func wrapRespError(err error) error {
 	switch {
 	case errors.Is(err, libgm.ErrPhoneNotResponding):
 		mapped = bridgev2.RespError(mautrix.MUnknown.WithMessage(PhoneNotRespondingMessage))
+	case errors.Is(err, libgm.ErrResponseWasAccountChange):
+		mapped = bridgev2.RespError(mautrix.MForbidden.WithMessage(PhoneRejectedRelinkMessage))
 	case errors.Is(err, libgm.ErrClientIsNil), isCredentialError(err):
 		mapped = bridgev2.RespError(mautrix.MForbidden.WithMessage("Unpaired from Google Messages, please re-link the connection"))
 	default:

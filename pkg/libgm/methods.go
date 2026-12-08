@@ -2,6 +2,7 @@ package libgm
 
 import (
 	"context"
+	"time"
 
 	"go.mau.fi/util/ptr"
 
@@ -38,11 +39,12 @@ func (c *Client) DeleteConversation(ctx context.Context, conversationID, phone s
 	return err
 }
 
-func (c *Client) ListContacts(ctx context.Context) (*gmproto.ListContactsResponse, error) {
+func (c *Client) ListContacts(ctx context.Context, pageToken string) (*gmproto.ListContactsResponse, error) {
 	payload := &gmproto.ListContactsRequest{
-		I1: 1,
-		I2: 350,
-		I3: 50,
+		PageToken: pageToken,
+		I1:        1,
+		I2:        350,
+		I3:        50,
 	}
 	actionType := gmproto.ActionType_LIST_CONTACTS
 	return typedResponse[*gmproto.ListContactsResponse](c.getSessionHandler().sendMessage(ctx, actionType, payload))
@@ -105,6 +107,21 @@ func (c *Client) UpdateConversation(ctx context.Context, payload *gmproto.Update
 	return typedResponse[*gmproto.UpdateConversationResponse](c.getSessionHandler().sendUserMessage(ctx, actionType, payload))
 }
 
+func (c *Client) LeaveRCSGroup(ctx context.Context, payload *gmproto.LeaveRCSGroupRequest) (*gmproto.LeaveRCSGroupResponse, error) {
+	actionType := gmproto.ActionType_LEAVE_RCS_GROUP
+	return typedResponse[*gmproto.LeaveRCSGroupResponse](c.getSessionHandler().sendUserMessage(ctx, actionType, payload))
+}
+
+func (c *Client) AddParticipantToRCSGroup(ctx context.Context, payload *gmproto.AddParticipantToRCSGroupRequest) (*gmproto.AddParticipantToRCSGroupResponse, error) {
+	actionType := gmproto.ActionType_ADD_PARTICIPANT_TO_RCS_GROUP
+	return typedResponse[*gmproto.AddParticipantToRCSGroupResponse](c.getSessionHandler().sendUserMessage(ctx, actionType, payload))
+}
+
+func (c *Client) RemoveParticipantFromRCSGroup(ctx context.Context, payload *gmproto.RemoveParticipantFromRCSGroupRequest) (*gmproto.RemoveParticipantFromRCSGroupResponse, error) {
+	actionType := gmproto.ActionType_REMOVE_PARTICIPANT_FROM_RCS_GROUP
+	return typedResponse[*gmproto.RemoveParticipantFromRCSGroupResponse](c.getSessionHandler().sendUserMessage(ctx, actionType, payload))
+}
+
 func (c *Client) SendReaction(ctx context.Context, payload *gmproto.SendReactionRequest) (*gmproto.SendReactionResponse, error) {
 	actionType := gmproto.ActionType_SEND_REACTION
 	return typedResponse[*gmproto.SendReactionResponse](c.getSessionHandler().sendUserMessage(ctx, actionType, payload))
@@ -118,18 +135,25 @@ func (c *Client) DeleteMessage(ctx context.Context, messageID string) (*gmproto.
 }
 
 func (c *Client) MarkRead(ctx context.Context, conversationID, messageID string) error {
-	payload := &gmproto.MessageReadRequest{ConversationID: conversationID, MessageID: messageID}
-	actionType := gmproto.ActionType_MESSAGE_READ
-
-	_, err := c.getSessionHandler().sendMessage(ctx, actionType, payload)
-	return err
+	sh := c.getSessionHandler()
+	ch, requestID, err := sh.sendAsyncMessageWithID(ctx, SendMessageParams{
+		Action: gmproto.ActionType_MESSAGE_READ,
+		Data:   &gmproto.MessageReadRequest{ConversationID: conversationID, MessageID: messageID},
+	})
+	if err != nil {
+		return err
+	}
+	time.AfterFunc(responseHardTimeout, func() {
+		sh.cancelResponse(requestID, ch)
+	})
+	return nil
 }
 
-func (c *Client) SetTyping(ctx context.Context, convID string, simPayload *gmproto.SIMPayload) error {
+func (c *Client) SetTyping(ctx context.Context, convID string, typing bool, simPayload *gmproto.SIMPayload) error {
 	return c.getSessionHandler().sendMessageNoResponse(ctx, SendMessageParams{
 		Action: gmproto.ActionType_TYPING_UPDATES,
 		Data: &gmproto.TypingUpdateRequest{
-			Data:       &gmproto.TypingUpdateRequest_Data{ConversationID: convID, Typing: true},
+			Data:       &gmproto.TypingUpdateRequest_Data{ConversationID: convID, Typing: typing},
 			SIMPayload: simPayload,
 		},
 	})
@@ -172,9 +196,13 @@ func (c *Client) ackBrowserPresence(ctx context.Context) {
 	}
 }
 
-func (c *Client) GetFullSizeImage(ctx context.Context, messageID, actionMessageID string) (*gmproto.GetFullSizeImageResponse, error) {
+func (c *Client) GetFullSizeImage(ctx context.Context, messageID, actionMessageID string) (*gmproto.Message, error) {
 	payload := &gmproto.GetFullSizeImageRequest{MessageID: messageID, ActionMessageID: actionMessageID}
 	actionType := gmproto.ActionType_GET_FULL_SIZE_IMAGE
 
-	return typedResponse[*gmproto.GetFullSizeImageResponse](c.getSessionHandler().sendUserMessage(ctx, actionType, payload))
+	response, err := typedResponse[*gmproto.GetFullSizeImageResponse](c.getSessionHandler().sendUserMessage(ctx, actionType, payload))
+	if err != nil {
+		return nil, err
+	}
+	return response.GetMessage(), nil
 }

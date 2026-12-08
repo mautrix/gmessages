@@ -42,10 +42,11 @@ type AuthData struct {
 	// Unknown encryption key, not used for anything
 	WebEncryptionKey []byte `json:"web_encryption_key,omitempty"`
 
-	SessionID   uuid.UUID `json:"session_id,omitempty"`
-	DestRegID   uuid.UUID `json:"dest_reg_id,omitempty"`
-	DestPhoneID uint64    `json:"dest_phone_id,omitempty"`
-	PairingID   uuid.UUID `json:"pairing_id,omitempty"`
+	SessionID    uuid.UUID `json:"session_id,omitempty"`
+	DestRegID    uuid.UUID `json:"dest_reg_id,omitempty"`
+	DestPhoneID  uint64    `json:"dest_phone_id,omitempty"`
+	DestPairedAt time.Time `json:"dest_paired_at,omitzero"`
+	PairingID    uuid.UUID `json:"pairing_id,omitempty"`
 
 	Cookies     map[string]string `json:"cookies,omitempty"`
 	CookiesLock sync.RWMutex      `json:"-"`
@@ -71,6 +72,7 @@ func (ad *AuthData) CopyForRepair() *AuthData {
 	newAD.Cookies = maps.Clone(ad.Cookies)
 	ad.CookiesLock.RUnlock()
 	newAD.DestPhoneID = ad.DestPhoneID
+	newAD.DestPairedAt = ad.DestPairedAt
 	return newAD
 }
 
@@ -153,6 +155,7 @@ type Client struct {
 	longPollingConn atomic.Pointer[io.ReadCloser]
 	listenID        int
 	skipCount       int
+	hmacFailures    atomic.Int32
 	disconnecting   bool
 
 	pingInterval             time.Duration
@@ -171,6 +174,7 @@ type Client struct {
 	conversationsFetchedOnce bool
 
 	GaiaHackyDeviceSwitcher int
+	BrowserDetails          *gmproto.BrowserDetails
 
 	PairCallback atomic.Pointer[func(data *gmproto.PairedData)]
 
@@ -206,6 +210,8 @@ func NewClient(authData *AuthData, pk *PushKeys, logger zerolog.Logger, httpSett
 		pingInterval:             1 * time.Minute,
 		alertTimeoutCount:        4,
 		dataReceiveCheckInterval: DefaultBugleDefaultCheckInterval,
+
+		BrowserDetails: util.BrowserDetailsMessage,
 	}
 	sessionHandler.client = cli
 	return cli
@@ -355,7 +361,10 @@ func (c *Client) postConnect() {
 	}()
 	bugleRes, err := c.IsBugleDefault(ctx)
 	close(doneChan)
-	if err != nil {
+	if errors.Is(err, ErrPhoneNotResponding) {
+		c.Logger.Warn().Err(err).Msg("Failed to check bugle default")
+		return
+	} else if err != nil {
 		c.Logger.Err(err).Msg("Failed to check bugle default")
 		return
 	}
