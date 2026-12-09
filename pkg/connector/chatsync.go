@@ -358,27 +358,23 @@ type GMMarkUnread struct {
 	Timestamp int64
 }
 
-var _ bridgev2.RemotePreHandlerWithResult = (*GMMarkUnread)(nil)
+var (
+	_ bridgev2.RemotePreHandlerWithResult = (*GMMarkUnread)(nil)
+	_ bridgev2.RemotePostHandler          = (*GMMarkUnread)(nil)
+)
 
 func (evt *GMMarkUnread) PreHandleWithResult(ctx context.Context, portal *bridgev2.Portal) *bridgev2.EventHandlingResult {
-	meta := portal.Metadata.(*PortalMetadata)
-	if meta.MarkedUnreadTS == evt.Timestamp {
+	if portal.Metadata.(*PortalMetadata).MarkedUnreadTS == evt.Timestamp {
 		return &bridgev2.EventHandlingResultIgnored
 	}
-	dp := evt.g.UserLogin.User.DoublePuppet(ctx)
-	if dp == nil {
-		return &bridgev2.EventHandlingResultIgnored
-	}
-	if err := dp.MarkUnread(ctx, portal.MXID, true); err != nil {
-		zerolog.Ctx(ctx).Err(err).Msg("Failed to bridge mark unread event")
-		res := bridgev2.EventHandlingResultFailed.WithError(err)
-		return &res
-	}
-	meta.MarkedUnreadTS = evt.Timestamp
+	return nil
+}
+
+func (evt *GMMarkUnread) PostHandle(ctx context.Context, portal *bridgev2.Portal) {
+	portal.Metadata.(*PortalMetadata).MarkedUnreadTS = evt.Timestamp
 	if err := portal.Save(ctx); err != nil {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to save portal after bridging mark unread")
 	}
-	return &bridgev2.EventHandlingResultSuccess
 }
 
 func clearMarkedUnread(ctx context.Context, portal *bridgev2.Portal) {
