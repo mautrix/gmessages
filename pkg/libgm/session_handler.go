@@ -29,6 +29,8 @@ var ErrConnectionClosed = errors.New("client disconnected before response was re
 
 var ErrNoServerResponse = errors.New("request was sent, but the server didn't respond")
 
+var ErrResponseWasAccountChange = errors.New("phone sent an account change instead of a response")
+
 var ErrPairingPermissionDenied = errors.New("requests to the phone keep getting permission denied")
 
 const permissionDeniedLimit = 3
@@ -133,6 +135,9 @@ func (s *SessionHandler) sendAsyncMessageWithID(ctx context.Context, params Send
 func typedResponse[T proto.Message](resp *IncomingRPCMessage, err error) (casted T, retErr error) {
 	if err != nil {
 		retErr = err
+		return
+	} else if resp.Message.GetEncryptedData() == nil && resp.Message.GetEncryptedData2() != nil {
+		retErr = ErrResponseWasAccountChange
 		return
 	}
 	var ok bool

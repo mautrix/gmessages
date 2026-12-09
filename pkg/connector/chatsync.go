@@ -97,13 +97,15 @@ func (gc *GMClient) SyncConversations(ctx context.Context, lastDataReceived time
 }
 
 func (gc *GMClient) resyncAfterDataResume(ctx context.Context, lastDataReceived time.Time) {
-	if lastDataReceived.IsZero() || gc.syncingConversations.Load() {
+	if lastDataReceived.IsZero() {
 		return
 	}
-	zerolog.Ctx(ctx).Debug().
-		Time("last_data_received", lastDataReceived).
-		Msg("Data resumed after quiet period, checking for missed events")
-	gc.syncMissedEvents(ctx, lastDataReceived, true)
+	gc.runInMessageOrder(func() {
+		zerolog.Ctx(ctx).Debug().
+			Time("last_data_received", lastDataReceived).
+			Msg("Data resumed after quiet period, checking for missed events")
+		gc.syncMissedEvents(ctx, lastDataReceived, true)
+	})
 }
 
 func (gc *GMClient) syncMissedEvents(ctx context.Context, lastDataReceived time.Time, minimalSync bool) {
@@ -339,18 +341,24 @@ func (gc *GMClient) syncConversation(ctx context.Context, v *gmproto.Conversatio
 			return
 		}
 	}
-	allowBackfill := time.Since(time.UnixMicro(v.LastMessageTimestamp)) > 5*time.Minute
+	fromChatList := source == "sync"
+	allowBackfill := fromChatList || time.Since(time.UnixMicro(v.LastMessageTimestamp)) > 5*time.Minute
 	var gen uint64
 	if allowBackfill {
 		gc.conversationMetaLock.Lock()
+		gen = meta.resyncGen.Add(1)
 		if v.LastMessageTimestamp >= meta.newestConvTS {
 			meta.newestConvTS = v.LastMessageTimestamp
-			gen = meta.resyncGen.Add(1)
+			meta.newestGen.Store(gen)
 		}
 		gc.conversationMetaLock.Unlock()
 	}
 	predatesLogin := source == "event" && time.UnixMicro(v.LastMessageTimestamp).Before(gc.Meta.LoggedInAt.Time)
-	go gc.syncConversationBackground(log.WithContext(ctx), v, meta, allowBackfill, predatesLogin, gen)
+	if fromChatList {
+		gc.syncConversationBackground(log.WithContext(ctx), v, meta, allowBackfill, predatesLogin, gen)
+	} else {
+		go gc.syncConversationBackground(log.WithContext(ctx), v, meta, allowBackfill, predatesLogin, gen)
+	}
 }
 
 func (gc *GMClient) makeReadReceipt(v *gmproto.Conversation, meta *conversationMeta) *simplevent.Receipt {
@@ -815,7 +823,7 @@ func (evt *GMChatResync) GetChatInfo(ctx context.Context, portal *bridgev2.Porta
 func (evt *GMChatResync) CheckNeedsBackfill(ctx context.Context, latestMessage *database.Message) (bool, error) {
 	if !evt.AllowBackfill {
 		return false, nil
-	} else if evt.meta != nil && evt.gen != 0 && evt.meta.resyncGen.Load() != evt.gen {
+	} else if evt.meta != nil && evt.gen != 0 && evt.meta.newestGen.Load() != evt.gen {
 		zerolog.Ctx(ctx).Debug().
 			Str("conv_latest_message_id", evt.Conv.LatestMessageID).
 			Msg("Not backfilling chat as a newer conversation update was received")

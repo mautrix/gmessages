@@ -27,6 +27,7 @@ import (
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/exsync"
 	"go.mau.fi/util/jsontime"
+	"golang.org/x/sync/singleflight"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/bridgev2/simplevent"
@@ -41,6 +42,7 @@ type conversationMeta struct {
 	markedSpamAt          time.Time
 	cancelPendingBackfill atomic.Pointer[context.CancelFunc]
 	resyncGen             atomic.Uint64
+	newestGen             atomic.Uint64
 	newestConvTS          int64
 	unread                bool
 	readUpTo              string
@@ -57,7 +59,10 @@ type GMClient struct {
 	Client    *libgm.Client
 	Meta      *UserLoginMetadata
 
-	fullMediaRequests *exsync.Set[fullMediaRequestKey]
+	fullMediaRequests          *exsync.Set[fullMediaRequestKey]
+	directMediaRefreshes       singleflight.Group
+	directMediaRefreshWaiters  *exsync.Map[fullMediaRequestKey, chan *gmproto.MediaContent]
+	directMediaRefreshFailures *exsync.Map[fullMediaRequestKey, directMediaRefreshFailure]
 
 	longPollingError       error
 	browserInactiveType    status.BridgeStateErrorCode
@@ -98,7 +103,7 @@ type GMClient struct {
 	pendingSends     map[networkid.TransactionID]pendingSend
 	pendingSendsLock sync.Mutex
 
-	messageQueue     chan *libgm.WrappedMessage
+	messageQueue     chan func()
 	stopMessageQueue atomic.Pointer[context.CancelFunc]
 
 	contactsFetchLock  sync.Mutex
@@ -139,7 +144,10 @@ func (gc *GMConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 		dmsByPhone:          make(map[string]*gmdb.DirectConversation),
 		dmsByConv:           make(map[networkid.PortalID]*gmdb.DirectConversation),
 
-		messageQueue: make(chan *libgm.WrappedMessage, 128),
+		directMediaRefreshWaiters:  exsync.NewMap[fullMediaRequestKey, chan *gmproto.MediaContent](),
+		directMediaRefreshFailures: exsync.NewMap[fullMediaRequestKey, directMediaRefreshFailure](),
+
+		messageQueue: make(chan func(), 128),
 	}
 	convs, err := gc.DB.DirectConversation.GetAll(ctx, login.ID)
 	if err != nil {
