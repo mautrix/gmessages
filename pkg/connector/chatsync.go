@@ -384,11 +384,14 @@ func (evt *GMMarkUnread) PreHandleWithResult(ctx context.Context, portal *bridge
 	return nil
 }
 
-func (evt *GMMarkUnread) PostHandle(ctx context.Context, portal *bridgev2.Portal) {
-	portal.Metadata.(*PortalMetadata).MarkedUnreadTS = evt.Timestamp
-	if err := portal.Save(ctx); err != nil {
-		zerolog.Ctx(ctx).Err(err).Msg("Failed to save portal after bridging mark unread")
+func (evt *GMMarkUnread) PostHandleWithResult(ctx context.Context, portal *bridgev2.Portal, res bridgev2.EventHandlingResult) bridgev2.EventHandlingResult {
+	if res.Success {
+		portal.Metadata.(*PortalMetadata).MarkedUnreadTS = evt.Timestamp
+		if err := portal.Save(ctx); err != nil {
+			zerolog.Ctx(ctx).Err(err).Msg("Failed to save portal after bridging mark unread")
+		}
 	}
+	return res
 }
 
 func clearMarkedUnread(ctx context.Context, portal *bridgev2.Portal) {
