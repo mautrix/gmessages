@@ -60,6 +60,7 @@ const (
 	pairingErrMsgCallerNoPermission = "Google didn't allow this account to pair with Google Messages for Web. This can happen with Google Workspace and supervised accounts, so try signing in with a personal Google account instead."
 	pairingErrMsgCancelled          = "Pairing cancelled on phone"
 	pairingErrMsgTimeout            = "Pairing timed out, please try again"
+	pairingErrMsgSuperseded         = "A newer pairing request replaced this one, please try again"
 	pairingErrMsgQRTimeout          = "Scanning QR code timed out, please try again"
 	pairingErrMsgStartUnknown       = "Failed to start login"
 	pairingErrMsgWaitUnknown        = "Failed to finish login"
@@ -74,6 +75,7 @@ var (
 	ErrPairIncorrectEmoji     = bridgev2.RespError{Err: pairingErrMsgIncorrectEmoji, ErrCode: "FI.MAU.GMESSAGES.PAIR_INCORRECT_EMOJI", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserInput}
 	ErrPairCancelled          = bridgev2.ErrLoginCancelled.WithMessage(pairingErrMsgCancelled)
 	ErrPairTimeout            = bridgev2.ErrLoginTimedOut.WithMessage(pairingErrMsgTimeout)
+	ErrPairSuperseded         = bridgev2.ErrLoginCancelled.WithMessage(pairingErrMsgSuperseded)
 	ErrPairQRTimeout          = bridgev2.ErrLoginTimedOut.WithMessage(pairingErrMsgQRTimeout)
 	ErrPairCallerNoPermission = bridgev2.RespError{Err: pairingErrMsgCallerNoPermission, ErrCode: "FI.MAU.GMESSAGES.ACCOUNT_CANT_PAIR", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
 	ErrPairStartUnknown       = bridgev2.RespError(mautrix.MUnknown.WithMessage(pairingErrMsgStartUnknown))
@@ -425,6 +427,8 @@ func (gl *GoogleLoginProcess) Wait(ctx context.Context) (*bridgev2.LoginStep, er
 			return nil, ErrPairCancelled
 		case errors.Is(err, libgm.ErrPairingTimeout):
 			return nil, ErrPairTimeout
+		case errors.Is(err, libgm.ErrPairingSuperseded):
+			return nil, ErrPairSuperseded
 		case errors.Is(err, context.Canceled):
 			// This should only happen if the client already disconnected, so clients will probably never see this error code.
 			return nil, err
