@@ -19,6 +19,8 @@ package libgm
 import (
 	"cmp"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/sha256"
@@ -32,11 +34,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/exerrors"
+	"go.mau.fi/util/exmaps"
 	"go.mau.fi/util/exslices"
 	"go.mau.fi/util/exsync"
 	"go.mau.fi/util/random"
@@ -47,6 +51,10 @@ import (
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/util"
 )
+
+func isAndroidGaiaDeviceType(deviceType int32) bool {
+	return deviceType == 1 || deviceType == 4
+}
 
 func (c *Client) handleGaiaPairingEvent(msg *IncomingRPCMessage) {
 	c.Logger.Debug().Any("evt", msg.Gaia).Msg("Gaia event")
@@ -78,7 +86,7 @@ func (c *Client) signInGaiaInitial(ctx context.Context) (*gmproto.SignInGaiaResp
 	)
 }
 
-func (c *Client) signInGaiaGetToken(ctx context.Context) (*gmproto.SignInGaiaResponse, error) {
+func (c *Client) signInGaia(ctx context.Context) (*gmproto.SignInGaiaResponse, error) {
 	pubKey, err := c.AuthData.RefreshKey.GetPublicKey()
 	if err != nil {
 		return nil, err
@@ -92,9 +100,13 @@ func (c *Client) signInGaiaGetToken(ctx context.Context) (*gmproto.SignInGaiaRes
 	payload.Inner.SomeData = &gmproto.SignInGaiaRequest_Inner_Data{
 		SomeData: key,
 	}
-	resp, err := typedHTTPResponse[*gmproto.SignInGaiaResponse](
+	return typedHTTPResponse[*gmproto.SignInGaiaResponse](
 		c.makeProtobufHTTPRequestContext(ctx, util.SignInGaiaURL, payload, ContentTypePBLite, false),
 	)
+}
+
+func (c *Client) signInGaiaGetToken(ctx context.Context) (*gmproto.SignInGaiaResponse, error) {
+	resp, err := c.signInGaia(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -112,10 +124,14 @@ type PairingSession struct {
 	Start         time.Time
 	PairingKeyDSA *ecdh.PrivateKey
 	DestRegDevice primaryDeviceID
+	DestDeviceID  string
+	LegacyPhoneID string
 	ServerInit    *gmproto.GaiaPairingResponseContainer
 	InitPayload   []byte
 	FinishPayload []byte
 	NextKey       []byte
+
+	ended atomic.Bool
 }
 
 func NewPairingSession(destRegDevice primaryDeviceID) *PairingSession {
@@ -293,6 +309,7 @@ var (
 )
 
 const GaiaInitTimeout = 20 * time.Second
+const GaiaCancelTimeout = 5 * time.Second
 const GaiaPhoneInactiveAfter = 48 * time.Hour
 
 type primaryDeviceID struct {
@@ -332,31 +349,74 @@ func (c *Client) getGaiaPrimaryDevices(ctx context.Context) ([]*primaryDeviceID,
 	if err != nil {
 		return nil, err
 	}
+	return gaiaPrimaryDevices(ctx, sigResp), nil
+}
+
+func gaiaPrimaryDevices(ctx context.Context, sigResp *gmproto.SignInGaiaResponse) []*primaryDeviceID {
 	// Don't log the whole object as it also contains the tachyon token
 	zerolog.Ctx(ctx).Debug().
 		Any("header", sigResp.Header).
 		Str("maybe_browser_uuid", sigResp.MaybeBrowserUUID).
 		Any("device_data", sigResp.DeviceData).
 		Msg("Gaia devices response")
-	var primaryDevices []*primaryDeviceID
-	primaryDeviceMap := make(map[string]*primaryDeviceID)
+	unknownInts := make(map[string]uint64)
 	for _, dev := range sigResp.GetDeviceData().GetUnknownItems2() {
-		if dev.GetUnknownInt4() == 1 {
-			pd := &primaryDeviceID{
-				RegID:      dev.GetDestOrSourceUUID(),
-				UnknownInt: dev.GetUnknownBigInt7(),
-			}
-			primaryDeviceMap[pd.RegID] = pd
-			primaryDevices = append(primaryDevices, pd)
-		}
+		unknownInts[dev.GetDestOrSourceUUID()] = dev.GetUnknownBigInt7()
 	}
+	var primaryDevices []*primaryDeviceID
+	seen := make(exmaps.Set[string])
 	for _, dev := range sigResp.GetDeviceData().GetUnknownItems3() {
-		if pd, ok := primaryDeviceMap[dev.GetDestOrSourceUUID()]; ok {
-			pd.LastSeen = time.UnixMicro(dev.GetUnknownTimestampMicroseconds())
-			pd.UnknownTS = dev.GetItem8().GetUnknownTimestamp()
+		regID := dev.GetDestOrSourceUUID()
+		if regID == "" || !seen.Add(regID) {
+			continue
 		}
+		if !isAndroidGaiaDeviceType(dev.GetUnknownInt3()) {
+			continue
+		}
+		if item8 := dev.GetItem8(); item8 == nil || item8.GetUnknownInt1() == 0 {
+			continue
+		} else if item8.GetUnknownTimestamp() == 0 && unknownInts[regID] == 0 {
+			continue
+		}
+		primaryDevices = append(primaryDevices, &primaryDeviceID{
+			RegID:      regID,
+			UnknownInt: unknownInts[regID],
+			UnknownTS:  dev.GetItem8().GetUnknownTimestamp(),
+			LastSeen:   time.UnixMicro(dev.GetUnknownTimestampMicroseconds()),
+		})
 	}
-	return primaryDevices, nil
+	for _, dev := range sigResp.GetDeviceData().GetUnknownItems2() {
+		regID := dev.GetDestOrSourceUUID()
+		if dev.GetUnknownInt4() != 1 || regID == "" || !seen.Add(regID) {
+			continue
+		}
+		primaryDevices = append(primaryDevices, &primaryDeviceID{
+			RegID:      regID,
+			UnknownInt: dev.GetUnknownBigInt7(),
+		})
+	}
+	return primaryDevices
+}
+
+func (c *Client) PairedPhoneRegistered(ctx context.Context) (bool, error) {
+	if c == nil {
+		return false, ErrClientIsNil
+	} else if !c.AuthData.HasCookies() || c.AuthData.DestRegID == uuid.Nil {
+		return true, nil
+	}
+	sigResp, err := c.signInGaia(ctx)
+	if err != nil {
+		return false, err
+	}
+	primaryDevices := gaiaPrimaryDevices(ctx, sigResp)
+	if len(primaryDevices) == 0 {
+		return true, nil
+	}
+	return slices.ContainsFunc(primaryDevices, func(pd *primaryDeviceID) bool {
+		regID, err := uuid.Parse(pd.RegID)
+		return (err == nil && regID == c.AuthData.DestRegID) ||
+			(c.AuthData.DestPhoneID != 0 && pd.UnknownTS == c.AuthData.DestPhoneID)
+	}), nil
 }
 
 func (c *Client) HasOtherGaiaPhone(ctx context.Context) (bool, error) {
@@ -365,12 +425,13 @@ func (c *Client) HasOtherGaiaPhone(ctx context.Context) (bool, error) {
 	} else if c.AuthData.DestPhoneID == 0 || !c.AuthData.HasCookies() {
 		return false, nil
 	}
-	primaryDevices, err := c.getGaiaPrimaryDevices(ctx)
+	sigResp, err := c.signInGaia(ctx)
 	if err != nil {
 		return false, err
 	}
+	primaryDevices := gaiaPrimaryDevices(ctx, sigResp)
 	return slices.ContainsFunc(primaryDevices, func(pd *primaryDeviceID) bool {
-		return pd.UnknownTS != c.AuthData.DestPhoneID
+		return pd.UnknownTS > c.AuthData.DestPhoneID
 	}), nil
 }
 
@@ -397,15 +458,38 @@ func (c *Client) StartGaiaPairing(ctx, bgCtx context.Context) (string, *PairingS
 			Int("hacky_device_switcher", c.GaiaHackyDeviceSwitcher).
 			Msg("Found multiple primary-looking devices for gaia pairing")
 	}
+	var destRegDev *primaryDeviceID
 	if c.AuthData.DestPhoneID != 0 {
-		primaryDevices = slices.DeleteFunc(primaryDevices, func(pd *primaryDeviceID) bool {
-			return pd.UnknownTS != c.AuthData.DestPhoneID
-		})
-		if len(primaryDevices) == 0 {
-			return "", nil, ErrPhoneNotFound
+		for _, pd := range primaryDevices {
+			if pd.UnknownTS == c.AuthData.DestPhoneID {
+				destRegDev = pd
+				break
+			}
 		}
+		if destRegDev == nil {
+			var newest *primaryDeviceID
+			for _, pd := range primaryDevices {
+				if pd.UnknownTS > 0 && (newest == nil || pd.UnknownTS > newest.UnknownTS) {
+					newest = pd
+				}
+			}
+			if newest != nil &&
+				newest.UnknownTS > c.AuthData.DestPhoneID &&
+				newest.LastSeen.Unix() > 0 &&
+				time.Since(newest.LastSeen) <= GaiaPhoneInactiveAfter {
+				zerolog.Ctx(ctx).Info().
+					Uint64("old_phone_id", c.AuthData.DestPhoneID).
+					Uint64("new_phone_id", newest.UnknownTS).
+					Str("dest_reg_uuid", newest.RegID).
+					Msg("Previously paired phone ID not found, pairing with newer primary device")
+				destRegDev = newest
+			} else {
+				return "", nil, ErrPhoneNotFound
+			}
+		}
+	} else {
+		destRegDev = primaryDevices[c.GaiaHackyDeviceSwitcher%len(primaryDevices)]
 	}
-	destRegDev := primaryDevices[c.GaiaHackyDeviceSwitcher%len(primaryDevices)]
 	zerolog.Ctx(ctx).Debug().
 		Str("dest_reg_uuid", destRegDev.RegID).
 		Uint64("dest_reg_unknown_int", destRegDev.UnknownInt).
@@ -430,9 +514,9 @@ func (c *Client) StartGaiaPairing(ctx, bgCtx context.Context) (string, *PairingS
 	serverInit, err := c.sendGaiaPairingMessage(initCtx, ps, gmproto.ActionType_CREATE_GAIA_PAIRING_CLIENT_INIT, clientInit)
 	cancel()
 	if err != nil {
-		cancelErr := c.cancelGaiaPairing(ctx, ps)
+		cancelErr := c.CancelGaiaPairing(ctx, ps)
 		if cancelErr != nil {
-			zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to send gaia pairing cancel request after init timeout")
+			zerolog.Ctx(ctx).Warn().Err(cancelErr).Msg("Failed to send gaia pairing cancel request after init timeout")
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			err = ErrPairingInitTimeout
@@ -451,9 +535,9 @@ func (c *Client) StartGaiaPairing(ctx, bgCtx context.Context) (string, *PairingS
 		Msg("Received server init")
 	pairingEmoji, err := ps.ProcessServerInit(serverInit)
 	if err != nil {
-		cancelErr := c.cancelGaiaPairing(ctx, ps)
+		cancelErr := c.CancelGaiaPairing(ctx, ps)
 		if cancelErr != nil {
-			zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to send gaia pairing cancel request after error processing server init")
+			zerolog.Ctx(ctx).Warn().Err(cancelErr).Msg("Failed to send gaia pairing cancel request after error processing server init")
 		}
 		return "", nil, fmt.Errorf("error processing server init: %w", err)
 	}
@@ -468,13 +552,14 @@ func (c *Client) FinishGaiaPairing(ctx context.Context, ps *PairingSession) (str
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			zerolog.Ctx(ctx).Debug().Msg("Sending gaia pairing cancel after context was canceled")
-			cancelErr := c.cancelGaiaPairing(ctx, ps)
+			cancelErr := c.CancelGaiaPairing(ctx, ps)
 			if cancelErr != nil {
-				zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to send gaia pairing cancel request after context was canceled")
+				zerolog.Ctx(ctx).Warn().Err(cancelErr).Msg("Failed to send gaia pairing cancel request after context was canceled")
 			}
 		}
 		return "", fmt.Errorf("failed to send client finish: %w", err)
 	}
+	ps.ended.Store(true)
 	if finishResp.GetFinishErrorType() != 0 {
 		switch finishResp.GetFinishErrorCode() {
 		case gmproto.GaiaPairingErrorCode_WRONG_VERIFICATION_CODE_SELECTED:
@@ -515,7 +600,44 @@ func (c *Client) FinishGaiaPairing(ctx context.Context, ps *PairingSession) (str
 	}
 	c.AuthData.PairingID = ps.UUID
 	c.AuthData.DestPhoneID = ps.DestRegDevice.UnknownTS
-	return fmt.Sprintf("%s/%d", c.AuthData.Mobile.GetSourceID(), cmp.Or(ps.DestRegDevice.UnknownTS, ps.DestRegDevice.UnknownInt)), nil
+	if rawFinishData := finishResp.GetUnknownBytes(); len(rawFinishData) > 0 {
+		finishData, err := decryptGaiaFinishData(c.AuthData.RequestCrypto.AESKey, rawFinishData)
+		if err != nil {
+			zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to decrypt gaia finish data")
+		} else if deviceID := strings.ToLower(finishData.GetDeviceID()); deviceID != "" {
+			ps.DestDeviceID = deviceID
+			zerolog.Ctx(ctx).Debug().Str("dest_device_id", deviceID).Msg("Decrypted gaia finish device ID")
+		}
+	}
+	ps.LegacyPhoneID = fmt.Sprintf("%s/%d", c.AuthData.Mobile.GetSourceID(), cmp.Or(ps.DestRegDevice.UnknownTS, ps.DestRegDevice.UnknownInt))
+	if ps.DestDeviceID != "" {
+		return fmt.Sprintf("%s/%s", c.AuthData.Mobile.GetSourceID(), ps.DestDeviceID), nil
+	}
+	return ps.LegacyPhoneID, nil
+}
+
+func decryptGaiaFinishData(aesKey, encrypted []byte) (*gmproto.GaiaPairingFinishData, error) {
+	block, err := aes.NewCipher(aesKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize AES cipher: %w", err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize AES-GCM: %w", err)
+	}
+	if len(encrypted) < gcm.NonceSize()+gcm.Overhead() {
+		return nil, fmt.Errorf("encrypted finish data too short (%d bytes)", len(encrypted))
+	}
+	plaintext, err := gcm.Open(nil, encrypted[:gcm.NonceSize()], encrypted[gcm.NonceSize():], nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decrypt finish data: %w", err)
+	}
+	var data gmproto.GaiaPairingFinishData
+	err = proto.Unmarshal(plaintext, &data)
+	if err != nil {
+		return nil, fmt.Errorf("failed to unmarshal finish data: %w", err)
+	}
+	return &data, nil
 }
 
 func byteHash(bytes []byte) (out int32) {
@@ -526,7 +648,14 @@ func byteHash(bytes []byte) (out int32) {
 	return out
 }
 
-func (c *Client) cancelGaiaPairing(ctx context.Context, sess *PairingSession) error {
+func (c *Client) CancelGaiaPairing(ctx context.Context, sess *PairingSession) error {
+	if c == nil {
+		return ErrClientIsNil
+	} else if sess == nil || sess.ended.Swap(true) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), GaiaCancelTimeout)
+	defer cancel()
 	return c.sessionHandler.sendMessageNoResponse(ctx, SendMessageParams{
 		Action:      gmproto.ActionType_CANCEL_GAIA_PAIRING,
 		RequestID:   sess.UUID.String(),
@@ -539,7 +668,7 @@ func (c *Client) cancelGaiaPairing(ctx context.Context, sess *PairingSession) er
 func (c *Client) sendGaiaPairingMessage(ctx context.Context, sess *PairingSession, action gmproto.ActionType, msg []byte) (*gmproto.GaiaPairingResponseContainer, error) {
 	reqContainer := &gmproto.GaiaPairingRequestContainer{
 		PairingAttemptID: sess.UUID.String(),
-		BrowserDetails:   util.BrowserDetailsMessage,
+		BrowserDetails:   c.BrowserDetails,
 		StartTimestamp:   sess.Start.UnixMilli(),
 		Data:             msg,
 	}

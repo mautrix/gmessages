@@ -32,6 +32,7 @@ import (
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/networkid"
 
+	"go.mau.fi/mautrix-gmessages/pkg/libgm"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
 )
 
@@ -269,35 +270,99 @@ func (gc *GMClient) CreateGroup(ctx context.Context, params *bridgev2.GroupCreat
 }
 
 const (
-	contactCacheTTL       = 5 * time.Minute
-	contactRefreshTimeout = 1 * time.Minute
+	contactCacheTTL     = 5 * time.Minute
+	contactFetchTimeout = 2 * time.Minute
+	maxContactPages     = 50
 )
 
-func (gc *GMClient) getOrFetchContacts(ctx context.Context) ([]*gmproto.Contact, error) {
-	gc.contactsFetchLock.Lock()
-	defer gc.contactsFetchLock.Unlock()
-	if time.Since(gc.contactsFetchedAt) < contactCacheTTL || !gc.PhoneResponding {
-		return gc.cachedContacts, nil
-	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	resp, err := gc.Client.ListContacts(ctx)
-	if err != nil {
-		return nil, err
-	}
-	byNumber := make(map[string]*gmproto.Contact, len(resp.Contacts))
-	for _, contact := range resp.Contacts {
-		if number := contact.GetNumber().GetNumber(); number != "" {
-			byNumber[number] = contact
+type contactFetch struct {
+	done chan struct{}
+	err  error
+}
+
+func (gc *GMClient) getOrFetchContacts(ctx context.Context, needMore func([]*gmproto.Contact) bool) ([]*gmproto.Contact, error) {
+	refresh := true
+	for {
+		gc.contactsFetchLock.Lock()
+		contacts := gc.cachedContacts
+		refresh = refresh && time.Since(gc.contactsFetchedAt) >= contactCacheTTL
+		more := !refresh && gc.contactsNextPage != "" && needMore != nil && needMore(contacts)
+		if !gc.PhoneResponding || (!refresh && !more) {
+			gc.contactsFetchLock.Unlock()
+			return contacts, nil
+		}
+		fetch := gc.contactsFetch
+		if fetch == nil {
+			var pageToken string
+			if !refresh {
+				pageToken = gc.contactsNextPage
+			}
+			fetch = &contactFetch{done: make(chan struct{})}
+			gc.contactsFetch = fetch
+			go gc.runContactFetch(context.WithoutCancel(ctx), fetch, pageToken)
+		}
+		gc.contactsFetchLock.Unlock()
+		select {
+		case <-fetch.done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		if fetch.err != nil {
+			gc.contactsFetchLock.Lock()
+			contacts, fetchedAt := gc.cachedContacts, gc.contactsFetchedAt
+			gc.contactsFetchLock.Unlock()
+			if fetchedAt.IsZero() {
+				return nil, fetch.err
+			}
+			return contacts, nil
 		}
 	}
+}
+
+func (gc *GMClient) runContactFetch(ctx context.Context, fetch *contactFetch, pageToken string) {
+	ctx, cancel := context.WithTimeout(ctx, contactFetchTimeout)
+	defer cancel()
+	log := zerolog.Ctx(ctx)
+	var resp *gmproto.ListContactsResponse
+	if cli := gc.Client; cli == nil {
+		fetch.err = libgm.ErrClientIsNil
+	} else {
+		resp, fetch.err = cli.ListContacts(ctx, pageToken)
+	}
+	gc.contactsFetchLock.Lock()
+	defer gc.contactsFetchLock.Unlock()
+	defer close(fetch.done)
+	gc.contactsFetch = nil
+	if fetch.err != nil {
+		log.Warn().Err(fetch.err).Bool("first_page", pageToken == "").Msg("Failed to fetch contact list page")
+		return
+	}
 	gc.contactsLock.Lock()
-	gc.cachedContacts = resp.Contacts
-	gc.contactsByNumber = byNumber
-	gc.contactsFetchedAt = time.Now()
-	gc.contactsLock.Unlock()
-	return gc.cachedContacts, nil
+	defer gc.contactsLock.Unlock()
+	if pageToken == "" {
+		gc.cachedContacts = nil
+		gc.contactsByNumber = make(map[string]*gmproto.Contact)
+		gc.contactPageTokens = make(map[string]struct{})
+		gc.contactsFetchedAt = time.Now()
+	}
+	gc.cachedContacts = append(gc.cachedContacts, resp.GetContacts()...)
+	for _, contact := range resp.GetContacts() {
+		if number := contact.GetNumber().GetNumber(); number != "" {
+			gc.contactsByNumber[number] = contact
+		}
+	}
+	nextPage := resp.GetNextPageToken()
+	if _, seen := gc.contactPageTokens[nextPage]; nextPage != "" && (seen || len(gc.contactPageTokens)+1 >= maxContactPages) {
+		log.Warn().Bool("repeated_token", seen).Int("pages", len(gc.contactPageTokens)+1).Msg("Stopping contact list paging")
+		nextPage = ""
+	} else if nextPage != "" {
+		gc.contactPageTokens[nextPage] = struct{}{}
+	}
+	gc.contactsNextPage = nextPage
+	log.Debug().
+		Int("contact_count", len(gc.cachedContacts)).
+		Bool("has_more", nextPage != "").
+		Msg("Fetched contact list page")
 }
 
 func (gc *GMClient) lookupContactByNumber(ctx context.Context, phone string) *gmproto.Contact {
@@ -321,9 +386,7 @@ func (gc *GMClient) refreshContactsInBackground(ctx context.Context) {
 	log := zerolog.Ctx(ctx).With().Str("action", "refresh contact list").Logger()
 	go func() {
 		defer gc.contactsRefreshing.Store(false)
-		ctx, cancel := context.WithTimeout(log.WithContext(context.Background()), contactRefreshTimeout)
-		defer cancel()
-		if _, err := gc.getOrFetchContacts(ctx); err != nil {
+		if _, err := gc.getOrFetchContacts(log.WithContext(context.Background()), nil); err != nil {
 			log.Warn().Err(err).Msg("Failed to refresh contact list")
 		}
 	}()
@@ -339,22 +402,29 @@ func (gc *GMClient) getGhostPhone(ctx context.Context, userID networkid.UserID, 
 	if participantID == "" {
 		return "", fmt.Errorf("%w: phone number of ghost %s not known", ErrGhostPhoneUnknown, userID)
 	}
-	contacts, err := gc.getOrFetchContacts(ctx)
-	if err != nil {
-		return "", wrapRespError(err)
-	}
-	for _, contact := range contacts {
-		if contact.GetParticipantID() == participantID {
-			if phone := contact.GetNumber().GetNumber(); phone != "" {
-				return phone, nil
+	findPhone := func(contacts []*gmproto.Contact) string {
+		for _, contact := range contacts {
+			if contact.GetParticipantID() == participantID {
+				if phone := contact.GetNumber().GetNumber(); phone != "" {
+					return phone
+				}
 			}
 		}
+		return ""
+	}
+	contacts, err := gc.getOrFetchContacts(ctx, func(contacts []*gmproto.Contact) bool {
+		return findPhone(contacts) == ""
+	})
+	if err != nil {
+		return "", wrapRespError(err)
+	} else if phone := findPhone(contacts); phone != "" {
+		return phone, nil
 	}
 	return "", fmt.Errorf("%w: phone number of ghost %s not known", ErrGhostPhoneUnknown, userID)
 }
 
 func (gc *GMClient) GetContactList(ctx context.Context) ([]*bridgev2.ResolveIdentifierResponse, error) {
-	contacts, err := gc.getOrFetchContacts(ctx)
+	contacts, err := gc.getOrFetchContacts(ctx, func([]*gmproto.Contact) bool { return true })
 	if err != nil {
 		return nil, wrapRespError(err)
 	}

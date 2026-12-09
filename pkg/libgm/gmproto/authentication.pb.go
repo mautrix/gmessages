@@ -819,6 +819,74 @@ func (x *GaiaPairingResponseContainer) GetUnknownBytes() []byte {
 	return nil
 }
 
+type GaiaPairingFinishData struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	UnknownBool1          bool                   `protobuf:"varint,1,opt,name=unknownBool1,proto3" json:"unknownBool1,omitempty"`
+	ReflectedMsgCryptoKey []byte                 `protobuf:"bytes,2,opt,name=reflectedMsgCryptoKey,proto3" json:"reflectedMsgCryptoKey,omitempty"`
+	DeviceID              string                 `protobuf:"bytes,3,opt,name=deviceID,proto3" json:"deviceID,omitempty"`
+	DeviceIDLoggingSalt   string                 `protobuf:"bytes,4,opt,name=deviceIDLoggingSalt,proto3" json:"deviceIDLoggingSalt,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *GaiaPairingFinishData) Reset() {
+	*x = GaiaPairingFinishData{}
+	mi := &file_authentication_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GaiaPairingFinishData) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GaiaPairingFinishData) ProtoMessage() {}
+
+func (x *GaiaPairingFinishData) ProtoReflect() protoreflect.Message {
+	mi := &file_authentication_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GaiaPairingFinishData.ProtoReflect.Descriptor instead.
+func (*GaiaPairingFinishData) Descriptor() ([]byte, []int) {
+	return file_authentication_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *GaiaPairingFinishData) GetUnknownBool1() bool {
+	if x != nil {
+		return x.UnknownBool1
+	}
+	return false
+}
+
+func (x *GaiaPairingFinishData) GetReflectedMsgCryptoKey() []byte {
+	if x != nil {
+		return x.ReflectedMsgCryptoKey
+	}
+	return nil
+}
+
+func (x *GaiaPairingFinishData) GetDeviceID() string {
+	if x != nil {
+		return x.DeviceID
+	}
+	return ""
+}
+
+func (x *GaiaPairingFinishData) GetDeviceIDLoggingSalt() string {
+	if x != nil {
+		return x.DeviceIDLoggingSalt
+	}
+	return ""
+}
+
 type RevokeGaiaPairingRequest struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	PairingAttemptID string                 `protobuf:"bytes,1,opt,name=pairingAttemptID,proto3" json:"pairingAttemptID,omitempty"`
@@ -828,7 +896,7 @@ type RevokeGaiaPairingRequest struct {
 
 func (x *RevokeGaiaPairingRequest) Reset() {
 	*x = RevokeGaiaPairingRequest{}
-	mi := &file_authentication_proto_msgTypes[7]
+	mi := &file_authentication_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -840,7 +908,7 @@ func (x *RevokeGaiaPairingRequest) String() string {
 func (*RevokeGaiaPairingRequest) ProtoMessage() {}
 
 func (x *RevokeGaiaPairingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[7]
+	mi := &file_authentication_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -853,7 +921,7 @@ func (x *RevokeGaiaPairingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeGaiaPairingRequest.ProtoReflect.Descriptor instead.
 func (*RevokeGaiaPairingRequest) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{7}
+	return file_authentication_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *RevokeGaiaPairingRequest) GetPairingAttemptID() string {
@@ -873,7 +941,7 @@ type RPCGaiaData struct {
 
 func (x *RPCGaiaData) Reset() {
 	*x = RPCGaiaData{}
-	mi := &file_authentication_proto_msgTypes[8]
+	mi := &file_authentication_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -885,7 +953,7 @@ func (x *RPCGaiaData) String() string {
 func (*RPCGaiaData) ProtoMessage() {}
 
 func (x *RPCGaiaData) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[8]
+	mi := &file_authentication_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -898,7 +966,7 @@ func (x *RPCGaiaData) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RPCGaiaData.ProtoReflect.Descriptor instead.
 func (*RPCGaiaData) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{8}
+	return file_authentication_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *RPCGaiaData) GetCommand() int32 {
@@ -930,7 +998,7 @@ type AuthenticationContainer struct {
 
 func (x *AuthenticationContainer) Reset() {
 	*x = AuthenticationContainer{}
-	mi := &file_authentication_proto_msgTypes[9]
+	mi := &file_authentication_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -942,7 +1010,7 @@ func (x *AuthenticationContainer) String() string {
 func (*AuthenticationContainer) ProtoMessage() {}
 
 func (x *AuthenticationContainer) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[9]
+	mi := &file_authentication_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -955,7 +1023,7 @@ func (x *AuthenticationContainer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthenticationContainer.ProtoReflect.Descriptor instead.
 func (*AuthenticationContainer) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{9}
+	return file_authentication_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *AuthenticationContainer) GetAuthMessage() *AuthMessage {
@@ -1025,7 +1093,7 @@ type AuthMessage struct {
 
 func (x *AuthMessage) Reset() {
 	*x = AuthMessage{}
-	mi := &file_authentication_proto_msgTypes[10]
+	mi := &file_authentication_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1037,7 +1105,7 @@ func (x *AuthMessage) String() string {
 func (*AuthMessage) ProtoMessage() {}
 
 func (x *AuthMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[10]
+	mi := &file_authentication_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1050,7 +1118,7 @@ func (x *AuthMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthMessage.ProtoReflect.Descriptor instead.
 func (*AuthMessage) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{10}
+	return file_authentication_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *AuthMessage) GetRequestID() string {
@@ -1091,7 +1159,7 @@ type RevokeRelayPairingRequest struct {
 
 func (x *RevokeRelayPairingRequest) Reset() {
 	*x = RevokeRelayPairingRequest{}
-	mi := &file_authentication_proto_msgTypes[11]
+	mi := &file_authentication_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1103,7 +1171,7 @@ func (x *RevokeRelayPairingRequest) String() string {
 func (*RevokeRelayPairingRequest) ProtoMessage() {}
 
 func (x *RevokeRelayPairingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[11]
+	mi := &file_authentication_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1116,7 +1184,7 @@ func (x *RevokeRelayPairingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeRelayPairingRequest.ProtoReflect.Descriptor instead.
 func (*RevokeRelayPairingRequest) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{11}
+	return file_authentication_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *RevokeRelayPairingRequest) GetAuthMessage() *AuthMessage {
@@ -1141,7 +1209,7 @@ type RevokeRelayPairingResponse struct {
 
 func (x *RevokeRelayPairingResponse) Reset() {
 	*x = RevokeRelayPairingResponse{}
-	mi := &file_authentication_proto_msgTypes[12]
+	mi := &file_authentication_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1153,7 +1221,7 @@ func (x *RevokeRelayPairingResponse) String() string {
 func (*RevokeRelayPairingResponse) ProtoMessage() {}
 
 func (x *RevokeRelayPairingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[12]
+	mi := &file_authentication_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1166,7 +1234,7 @@ func (x *RevokeRelayPairingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeRelayPairingResponse.ProtoReflect.Descriptor instead.
 func (*RevokeRelayPairingResponse) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{12}
+	return file_authentication_proto_rawDescGZIP(), []int{13}
 }
 
 type RegisterRefreshRequest struct {
@@ -1183,7 +1251,7 @@ type RegisterRefreshRequest struct {
 
 func (x *RegisterRefreshRequest) Reset() {
 	*x = RegisterRefreshRequest{}
-	mi := &file_authentication_proto_msgTypes[13]
+	mi := &file_authentication_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1195,7 +1263,7 @@ func (x *RegisterRefreshRequest) String() string {
 func (*RegisterRefreshRequest) ProtoMessage() {}
 
 func (x *RegisterRefreshRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[13]
+	mi := &file_authentication_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1208,7 +1276,7 @@ func (x *RegisterRefreshRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterRefreshRequest.ProtoReflect.Descriptor instead.
 func (*RegisterRefreshRequest) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{13}
+	return file_authentication_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *RegisterRefreshRequest) GetMessageAuth() *AuthMessage {
@@ -1262,7 +1330,7 @@ type RegisterRefreshResponse struct {
 
 func (x *RegisterRefreshResponse) Reset() {
 	*x = RegisterRefreshResponse{}
-	mi := &file_authentication_proto_msgTypes[14]
+	mi := &file_authentication_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1274,7 +1342,7 @@ func (x *RegisterRefreshResponse) String() string {
 func (*RegisterRefreshResponse) ProtoMessage() {}
 
 func (x *RegisterRefreshResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[14]
+	mi := &file_authentication_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1287,7 +1355,7 @@ func (x *RegisterRefreshResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterRefreshResponse.ProtoReflect.Descriptor instead.
 func (*RegisterRefreshResponse) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{14}
+	return file_authentication_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *RegisterRefreshResponse) GetTokenData() *TokenData {
@@ -1311,7 +1379,7 @@ type RegisterPhoneRelayResponse struct {
 
 func (x *RegisterPhoneRelayResponse) Reset() {
 	*x = RegisterPhoneRelayResponse{}
-	mi := &file_authentication_proto_msgTypes[15]
+	mi := &file_authentication_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1323,7 +1391,7 @@ func (x *RegisterPhoneRelayResponse) String() string {
 func (*RegisterPhoneRelayResponse) ProtoMessage() {}
 
 func (x *RegisterPhoneRelayResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[15]
+	mi := &file_authentication_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1336,7 +1404,7 @@ func (x *RegisterPhoneRelayResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterPhoneRelayResponse.ProtoReflect.Descriptor instead.
 func (*RegisterPhoneRelayResponse) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{15}
+	return file_authentication_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *RegisterPhoneRelayResponse) GetCoordinates() *CoordinateMessage {
@@ -1390,7 +1458,7 @@ type CoordinateMessage struct {
 
 func (x *CoordinateMessage) Reset() {
 	*x = CoordinateMessage{}
-	mi := &file_authentication_proto_msgTypes[16]
+	mi := &file_authentication_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1402,7 +1470,7 @@ func (x *CoordinateMessage) String() string {
 func (*CoordinateMessage) ProtoMessage() {}
 
 func (x *CoordinateMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[16]
+	mi := &file_authentication_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1415,7 +1483,7 @@ func (x *CoordinateMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CoordinateMessage.ProtoReflect.Descriptor instead.
 func (*CoordinateMessage) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{16}
+	return file_authentication_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *CoordinateMessage) GetCoord1() int64 {
@@ -1436,7 +1504,7 @@ type RefreshPhoneRelayResponse struct {
 
 func (x *RefreshPhoneRelayResponse) Reset() {
 	*x = RefreshPhoneRelayResponse{}
-	mi := &file_authentication_proto_msgTypes[17]
+	mi := &file_authentication_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1448,7 +1516,7 @@ func (x *RefreshPhoneRelayResponse) String() string {
 func (*RefreshPhoneRelayResponse) ProtoMessage() {}
 
 func (x *RefreshPhoneRelayResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[17]
+	mi := &file_authentication_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1461,7 +1529,7 @@ func (x *RefreshPhoneRelayResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefreshPhoneRelayResponse.ProtoReflect.Descriptor instead.
 func (*RefreshPhoneRelayResponse) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{17}
+	return file_authentication_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *RefreshPhoneRelayResponse) GetCoordinates() *CoordinateMessage {
@@ -1495,7 +1563,7 @@ type WebEncryptionKeyResponse struct {
 
 func (x *WebEncryptionKeyResponse) Reset() {
 	*x = WebEncryptionKeyResponse{}
-	mi := &file_authentication_proto_msgTypes[18]
+	mi := &file_authentication_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1507,7 +1575,7 @@ func (x *WebEncryptionKeyResponse) String() string {
 func (*WebEncryptionKeyResponse) ProtoMessage() {}
 
 func (x *WebEncryptionKeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[18]
+	mi := &file_authentication_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1520,7 +1588,7 @@ func (x *WebEncryptionKeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WebEncryptionKeyResponse.ProtoReflect.Descriptor instead.
 func (*WebEncryptionKeyResponse) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{18}
+	return file_authentication_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *WebEncryptionKeyResponse) GetCoordinates() *CoordinateMessage {
@@ -1548,7 +1616,7 @@ type ErrorResponse struct {
 
 func (x *ErrorResponse) Reset() {
 	*x = ErrorResponse{}
-	mi := &file_authentication_proto_msgTypes[19]
+	mi := &file_authentication_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1560,7 +1628,7 @@ func (x *ErrorResponse) String() string {
 func (*ErrorResponse) ProtoMessage() {}
 
 func (x *ErrorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[19]
+	mi := &file_authentication_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1573,7 +1641,7 @@ func (x *ErrorResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErrorResponse.ProtoReflect.Descriptor instead.
 func (*ErrorResponse) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{19}
+	return file_authentication_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ErrorResponse) GetType() int64 {
@@ -1607,7 +1675,7 @@ type ECDSAKeys struct {
 
 func (x *ECDSAKeys) Reset() {
 	*x = ECDSAKeys{}
-	mi := &file_authentication_proto_msgTypes[20]
+	mi := &file_authentication_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1619,7 +1687,7 @@ func (x *ECDSAKeys) String() string {
 func (*ECDSAKeys) ProtoMessage() {}
 
 func (x *ECDSAKeys) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[20]
+	mi := &file_authentication_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1632,7 +1700,7 @@ func (x *ECDSAKeys) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ECDSAKeys.ProtoReflect.Descriptor instead.
 func (*ECDSAKeys) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{20}
+	return file_authentication_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ECDSAKeys) GetField1() int64 {
@@ -1658,7 +1726,7 @@ type CurrentDeviceData struct {
 
 func (x *CurrentDeviceData) Reset() {
 	*x = CurrentDeviceData{}
-	mi := &file_authentication_proto_msgTypes[21]
+	mi := &file_authentication_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1670,7 +1738,7 @@ func (x *CurrentDeviceData) String() string {
 func (*CurrentDeviceData) ProtoMessage() {}
 
 func (x *CurrentDeviceData) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[21]
+	mi := &file_authentication_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1683,7 +1751,7 @@ func (x *CurrentDeviceData) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CurrentDeviceData.ProtoReflect.Descriptor instead.
 func (*CurrentDeviceData) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{21}
+	return file_authentication_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *CurrentDeviceData) GetBrowser() *Device {
@@ -1705,7 +1773,7 @@ type KeyData struct {
 
 func (x *KeyData) Reset() {
 	*x = KeyData{}
-	mi := &file_authentication_proto_msgTypes[22]
+	mi := &file_authentication_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1717,7 +1785,7 @@ func (x *KeyData) String() string {
 func (*KeyData) ProtoMessage() {}
 
 func (x *KeyData) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[22]
+	mi := &file_authentication_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1730,7 +1798,7 @@ func (x *KeyData) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KeyData.ProtoReflect.Descriptor instead.
 func (*KeyData) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{22}
+	return file_authentication_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *KeyData) GetMobile() *Device {
@@ -1771,7 +1839,7 @@ type WebAuthKey struct {
 
 func (x *WebAuthKey) Reset() {
 	*x = WebAuthKey{}
-	mi := &file_authentication_proto_msgTypes[23]
+	mi := &file_authentication_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1783,7 +1851,7 @@ func (x *WebAuthKey) String() string {
 func (*WebAuthKey) ProtoMessage() {}
 
 func (x *WebAuthKey) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[23]
+	mi := &file_authentication_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1796,7 +1864,7 @@ func (x *WebAuthKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WebAuthKey.ProtoReflect.Descriptor instead.
 func (*WebAuthKey) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{23}
+	return file_authentication_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *WebAuthKey) GetWebAuthKey() []byte {
@@ -1824,7 +1892,7 @@ type URLData struct {
 
 func (x *URLData) Reset() {
 	*x = URLData{}
-	mi := &file_authentication_proto_msgTypes[24]
+	mi := &file_authentication_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1836,7 +1904,7 @@ func (x *URLData) String() string {
 func (*URLData) ProtoMessage() {}
 
 func (x *URLData) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[24]
+	mi := &file_authentication_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1849,7 +1917,7 @@ func (x *URLData) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use URLData.ProtoReflect.Descriptor instead.
 func (*URLData) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{24}
+	return file_authentication_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *URLData) GetPairingKey() []byte {
@@ -1883,7 +1951,7 @@ type TokenData struct {
 
 func (x *TokenData) Reset() {
 	*x = TokenData{}
-	mi := &file_authentication_proto_msgTypes[25]
+	mi := &file_authentication_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1895,7 +1963,7 @@ func (x *TokenData) String() string {
 func (*TokenData) ProtoMessage() {}
 
 func (x *TokenData) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[25]
+	mi := &file_authentication_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1908,7 +1976,7 @@ func (x *TokenData) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenData.ProtoReflect.Descriptor instead.
 func (*TokenData) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{25}
+	return file_authentication_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *TokenData) GetTachyonAuthToken() []byte {
@@ -1936,7 +2004,7 @@ type PairedData struct {
 
 func (x *PairedData) Reset() {
 	*x = PairedData{}
-	mi := &file_authentication_proto_msgTypes[26]
+	mi := &file_authentication_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1948,7 +2016,7 @@ func (x *PairedData) String() string {
 func (*PairedData) ProtoMessage() {}
 
 func (x *PairedData) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[26]
+	mi := &file_authentication_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1961,7 +2029,7 @@ func (x *PairedData) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PairedData.ProtoReflect.Descriptor instead.
 func (*PairedData) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{26}
+	return file_authentication_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *PairedData) GetMobile() *Device {
@@ -1994,7 +2062,7 @@ type RevokePairData struct {
 
 func (x *RevokePairData) Reset() {
 	*x = RevokePairData{}
-	mi := &file_authentication_proto_msgTypes[27]
+	mi := &file_authentication_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2006,7 +2074,7 @@ func (x *RevokePairData) String() string {
 func (*RevokePairData) ProtoMessage() {}
 
 func (x *RevokePairData) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[27]
+	mi := &file_authentication_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2019,7 +2087,7 @@ func (x *RevokePairData) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokePairData.ProtoReflect.Descriptor instead.
 func (*RevokePairData) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{27}
+	return file_authentication_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *RevokePairData) GetRevokedDevice() *Device {
@@ -2039,7 +2107,7 @@ type SignInGaiaRequest_Inner struct {
 
 func (x *SignInGaiaRequest_Inner) Reset() {
 	*x = SignInGaiaRequest_Inner{}
-	mi := &file_authentication_proto_msgTypes[28]
+	mi := &file_authentication_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2051,7 +2119,7 @@ func (x *SignInGaiaRequest_Inner) String() string {
 func (*SignInGaiaRequest_Inner) ProtoMessage() {}
 
 func (x *SignInGaiaRequest_Inner) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[28]
+	mi := &file_authentication_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2091,7 +2159,7 @@ type SignInGaiaRequest_Inner_DeviceID struct {
 
 func (x *SignInGaiaRequest_Inner_DeviceID) Reset() {
 	*x = SignInGaiaRequest_Inner_DeviceID{}
-	mi := &file_authentication_proto_msgTypes[29]
+	mi := &file_authentication_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2103,7 +2171,7 @@ func (x *SignInGaiaRequest_Inner_DeviceID) String() string {
 func (*SignInGaiaRequest_Inner_DeviceID) ProtoMessage() {}
 
 func (x *SignInGaiaRequest_Inner_DeviceID) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[29]
+	mi := &file_authentication_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2142,7 +2210,7 @@ type SignInGaiaRequest_Inner_Data struct {
 
 func (x *SignInGaiaRequest_Inner_Data) Reset() {
 	*x = SignInGaiaRequest_Inner_Data{}
-	mi := &file_authentication_proto_msgTypes[30]
+	mi := &file_authentication_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2154,7 +2222,7 @@ func (x *SignInGaiaRequest_Inner_Data) String() string {
 func (*SignInGaiaRequest_Inner_Data) ProtoMessage() {}
 
 func (x *SignInGaiaRequest_Inner_Data) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[30]
+	mi := &file_authentication_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2187,7 +2255,7 @@ type SignInGaiaResponse_Header struct {
 
 func (x *SignInGaiaResponse_Header) Reset() {
 	*x = SignInGaiaResponse_Header{}
-	mi := &file_authentication_proto_msgTypes[31]
+	mi := &file_authentication_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2199,7 +2267,7 @@ func (x *SignInGaiaResponse_Header) String() string {
 func (*SignInGaiaResponse_Header) ProtoMessage() {}
 
 func (x *SignInGaiaResponse_Header) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[31]
+	mi := &file_authentication_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2240,7 +2308,7 @@ type SignInGaiaResponse_DeviceData struct {
 
 func (x *SignInGaiaResponse_DeviceData) Reset() {
 	*x = SignInGaiaResponse_DeviceData{}
-	mi := &file_authentication_proto_msgTypes[32]
+	mi := &file_authentication_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2252,7 +2320,7 @@ func (x *SignInGaiaResponse_DeviceData) String() string {
 func (*SignInGaiaResponse_DeviceData) ProtoMessage() {}
 
 func (x *SignInGaiaResponse_DeviceData) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[32]
+	mi := &file_authentication_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2298,7 +2366,7 @@ type SignInGaiaResponse_DeviceData_DeviceWrapper struct {
 
 func (x *SignInGaiaResponse_DeviceData_DeviceWrapper) Reset() {
 	*x = SignInGaiaResponse_DeviceData_DeviceWrapper{}
-	mi := &file_authentication_proto_msgTypes[33]
+	mi := &file_authentication_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2310,7 +2378,7 @@ func (x *SignInGaiaResponse_DeviceData_DeviceWrapper) String() string {
 func (*SignInGaiaResponse_DeviceData_DeviceWrapper) ProtoMessage() {}
 
 func (x *SignInGaiaResponse_DeviceData_DeviceWrapper) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[33]
+	mi := &file_authentication_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2344,7 +2412,7 @@ type RPCGaiaData_UnknownContainer struct {
 
 func (x *RPCGaiaData_UnknownContainer) Reset() {
 	*x = RPCGaiaData_UnknownContainer{}
-	mi := &file_authentication_proto_msgTypes[34]
+	mi := &file_authentication_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2356,7 +2424,7 @@ func (x *RPCGaiaData_UnknownContainer) String() string {
 func (*RPCGaiaData_UnknownContainer) ProtoMessage() {}
 
 func (x *RPCGaiaData_UnknownContainer) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[34]
+	mi := &file_authentication_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2369,7 +2437,7 @@ func (x *RPCGaiaData_UnknownContainer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RPCGaiaData_UnknownContainer.ProtoReflect.Descriptor instead.
 func (*RPCGaiaData_UnknownContainer) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{8, 0}
+	return file_authentication_proto_rawDescGZIP(), []int{9, 0}
 }
 
 func (x *RPCGaiaData_UnknownContainer) GetItem2() *RPCGaiaData_UnknownContainer_Item2 {
@@ -2402,7 +2470,7 @@ type RPCGaiaData_UnknownContainer_Item2 struct {
 
 func (x *RPCGaiaData_UnknownContainer_Item2) Reset() {
 	*x = RPCGaiaData_UnknownContainer_Item2{}
-	mi := &file_authentication_proto_msgTypes[35]
+	mi := &file_authentication_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2414,7 +2482,7 @@ func (x *RPCGaiaData_UnknownContainer_Item2) String() string {
 func (*RPCGaiaData_UnknownContainer_Item2) ProtoMessage() {}
 
 func (x *RPCGaiaData_UnknownContainer_Item2) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[35]
+	mi := &file_authentication_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2427,7 +2495,7 @@ func (x *RPCGaiaData_UnknownContainer_Item2) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use RPCGaiaData_UnknownContainer_Item2.ProtoReflect.Descriptor instead.
 func (*RPCGaiaData_UnknownContainer_Item2) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{8, 0, 0}
+	return file_authentication_proto_rawDescGZIP(), []int{9, 0, 0}
 }
 
 func (x *RPCGaiaData_UnknownContainer_Item2) GetItem1() []*RPCGaiaData_UnknownContainer_Item2_Item1 {
@@ -2450,7 +2518,7 @@ type RPCGaiaData_UnknownContainer_Item4 struct {
 
 func (x *RPCGaiaData_UnknownContainer_Item4) Reset() {
 	*x = RPCGaiaData_UnknownContainer_Item4{}
-	mi := &file_authentication_proto_msgTypes[36]
+	mi := &file_authentication_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2462,7 +2530,7 @@ func (x *RPCGaiaData_UnknownContainer_Item4) String() string {
 func (*RPCGaiaData_UnknownContainer_Item4) ProtoMessage() {}
 
 func (x *RPCGaiaData_UnknownContainer_Item4) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[36]
+	mi := &file_authentication_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2475,7 +2543,7 @@ func (x *RPCGaiaData_UnknownContainer_Item4) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use RPCGaiaData_UnknownContainer_Item4.ProtoReflect.Descriptor instead.
 func (*RPCGaiaData_UnknownContainer_Item4) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{8, 0, 1}
+	return file_authentication_proto_rawDescGZIP(), []int{9, 0, 1}
 }
 
 func (x *RPCGaiaData_UnknownContainer_Item4) GetDestOrSourceUUID() string {
@@ -2525,7 +2593,7 @@ type RPCGaiaData_UnknownContainer_Item2_Item1 struct {
 
 func (x *RPCGaiaData_UnknownContainer_Item2_Item1) Reset() {
 	*x = RPCGaiaData_UnknownContainer_Item2_Item1{}
-	mi := &file_authentication_proto_msgTypes[37]
+	mi := &file_authentication_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2537,7 +2605,7 @@ func (x *RPCGaiaData_UnknownContainer_Item2_Item1) String() string {
 func (*RPCGaiaData_UnknownContainer_Item2_Item1) ProtoMessage() {}
 
 func (x *RPCGaiaData_UnknownContainer_Item2_Item1) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[37]
+	mi := &file_authentication_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2550,7 +2618,7 @@ func (x *RPCGaiaData_UnknownContainer_Item2_Item1) ProtoReflect() protoreflect.M
 
 // Deprecated: Use RPCGaiaData_UnknownContainer_Item2_Item1.ProtoReflect.Descriptor instead.
 func (*RPCGaiaData_UnknownContainer_Item2_Item1) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{8, 0, 0, 0}
+	return file_authentication_proto_rawDescGZIP(), []int{9, 0, 0, 0}
 }
 
 func (x *RPCGaiaData_UnknownContainer_Item2_Item1) GetDestOrSourceUUID() string {
@@ -2593,7 +2661,7 @@ type RPCGaiaData_UnknownContainer_Item4_Item8 struct {
 
 func (x *RPCGaiaData_UnknownContainer_Item4_Item8) Reset() {
 	*x = RPCGaiaData_UnknownContainer_Item4_Item8{}
-	mi := &file_authentication_proto_msgTypes[38]
+	mi := &file_authentication_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2605,7 +2673,7 @@ func (x *RPCGaiaData_UnknownContainer_Item4_Item8) String() string {
 func (*RPCGaiaData_UnknownContainer_Item4_Item8) ProtoMessage() {}
 
 func (x *RPCGaiaData_UnknownContainer_Item4_Item8) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[38]
+	mi := &file_authentication_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2618,7 +2686,7 @@ func (x *RPCGaiaData_UnknownContainer_Item4_Item8) ProtoReflect() protoreflect.M
 
 // Deprecated: Use RPCGaiaData_UnknownContainer_Item4_Item8.ProtoReflect.Descriptor instead.
 func (*RPCGaiaData_UnknownContainer_Item4_Item8) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{8, 0, 1, 0}
+	return file_authentication_proto_rawDescGZIP(), []int{9, 0, 1, 0}
 }
 
 func (x *RPCGaiaData_UnknownContainer_Item4_Item8) GetUnknownInt1() int32 {
@@ -2661,7 +2729,7 @@ type RegisterRefreshRequest_PushRegistration struct {
 
 func (x *RegisterRefreshRequest_PushRegistration) Reset() {
 	*x = RegisterRefreshRequest_PushRegistration{}
-	mi := &file_authentication_proto_msgTypes[39]
+	mi := &file_authentication_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2673,7 +2741,7 @@ func (x *RegisterRefreshRequest_PushRegistration) String() string {
 func (*RegisterRefreshRequest_PushRegistration) ProtoMessage() {}
 
 func (x *RegisterRefreshRequest_PushRegistration) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[39]
+	mi := &file_authentication_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2686,7 +2754,7 @@ func (x *RegisterRefreshRequest_PushRegistration) ProtoReflect() protoreflect.Me
 
 // Deprecated: Use RegisterRefreshRequest_PushRegistration.ProtoReflect.Descriptor instead.
 func (*RegisterRefreshRequest_PushRegistration) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{13, 0}
+	return file_authentication_proto_rawDescGZIP(), []int{14, 0}
 }
 
 func (x *RegisterRefreshRequest_PushRegistration) GetType() string {
@@ -2727,7 +2795,7 @@ type RegisterRefreshRequest_MoreParameters struct {
 
 func (x *RegisterRefreshRequest_MoreParameters) Reset() {
 	*x = RegisterRefreshRequest_MoreParameters{}
-	mi := &file_authentication_proto_msgTypes[40]
+	mi := &file_authentication_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2739,7 +2807,7 @@ func (x *RegisterRefreshRequest_MoreParameters) String() string {
 func (*RegisterRefreshRequest_MoreParameters) ProtoMessage() {}
 
 func (x *RegisterRefreshRequest_MoreParameters) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[40]
+	mi := &file_authentication_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2752,7 +2820,7 @@ func (x *RegisterRefreshRequest_MoreParameters) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use RegisterRefreshRequest_MoreParameters.ProtoReflect.Descriptor instead.
 func (*RegisterRefreshRequest_MoreParameters) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{13, 1}
+	return file_authentication_proto_rawDescGZIP(), []int{14, 1}
 }
 
 func (x *RegisterRefreshRequest_MoreParameters) GetThree() int32 {
@@ -2779,7 +2847,7 @@ type RegisterRefreshRequest_Parameters struct {
 
 func (x *RegisterRefreshRequest_Parameters) Reset() {
 	*x = RegisterRefreshRequest_Parameters{}
-	mi := &file_authentication_proto_msgTypes[41]
+	mi := &file_authentication_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2791,7 +2859,7 @@ func (x *RegisterRefreshRequest_Parameters) String() string {
 func (*RegisterRefreshRequest_Parameters) ProtoMessage() {}
 
 func (x *RegisterRefreshRequest_Parameters) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[41]
+	mi := &file_authentication_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2804,7 +2872,7 @@ func (x *RegisterRefreshRequest_Parameters) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use RegisterRefreshRequest_Parameters.ProtoReflect.Descriptor instead.
 func (*RegisterRefreshRequest_Parameters) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{13, 2}
+	return file_authentication_proto_rawDescGZIP(), []int{14, 2}
 }
 
 func (x *RegisterRefreshRequest_Parameters) GetEmptyArr() *EmptyArr {
@@ -2830,7 +2898,7 @@ type ErrorResponse_ErrorClass struct {
 
 func (x *ErrorResponse_ErrorClass) Reset() {
 	*x = ErrorResponse_ErrorClass{}
-	mi := &file_authentication_proto_msgTypes[42]
+	mi := &file_authentication_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2842,7 +2910,7 @@ func (x *ErrorResponse_ErrorClass) String() string {
 func (*ErrorResponse_ErrorClass) ProtoMessage() {}
 
 func (x *ErrorResponse_ErrorClass) ProtoReflect() protoreflect.Message {
-	mi := &file_authentication_proto_msgTypes[42]
+	mi := &file_authentication_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2855,7 +2923,7 @@ func (x *ErrorResponse_ErrorClass) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErrorResponse_ErrorClass.ProtoReflect.Descriptor instead.
 func (*ErrorResponse_ErrorClass) Descriptor() ([]byte, []int) {
-	return file_authentication_proto_rawDescGZIP(), []int{19, 0}
+	return file_authentication_proto_rawDescGZIP(), []int{20, 0}
 }
 
 func (x *ErrorResponse_ErrorClass) GetClass() string {
@@ -2934,7 +3002,12 @@ const file_authentication_proto_rawDesc = "" +
 	"\x04data\x18\x05 \x01(\fR\x04data\x12J\n" +
 	" confirmedVerificationCodeVersion\x18\x06 \x01(\x05R confirmedVerificationCodeVersion\x12D\n" +
 	"\x1dconfirmedKeyDerivationVersion\x18\a \x01(\x05R\x1dconfirmedKeyDerivationVersion\x12\"\n" +
-	"\funknownBytes\x18\b \x01(\fR\funknownBytes\"F\n" +
+	"\funknownBytes\x18\b \x01(\fR\funknownBytes\"\xbf\x01\n" +
+	"\x15GaiaPairingFinishData\x12\"\n" +
+	"\funknownBool1\x18\x01 \x01(\bR\funknownBool1\x124\n" +
+	"\x15reflectedMsgCryptoKey\x18\x02 \x01(\fR\x15reflectedMsgCryptoKey\x12\x1a\n" +
+	"\bdeviceID\x18\x03 \x01(\tR\bdeviceID\x120\n" +
+	"\x13deviceIDLoggingSalt\x18\x04 \x01(\tR\x13deviceIDLoggingSalt\"F\n" +
 	"\x18RevokeGaiaPairingRequest\x12*\n" +
 	"\x10pairingAttemptID\x18\x01 \x01(\tR\x10pairingAttemptID\"\xa8\b\n" +
 	"\vRPCGaiaData\x12\x18\n" +
@@ -3134,7 +3207,7 @@ func file_authentication_proto_rawDescGZIP() []byte {
 }
 
 var file_authentication_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_authentication_proto_msgTypes = make([]protoimpl.MessageInfo, 43)
+var file_authentication_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
 var file_authentication_proto_goTypes = []any{
 	(BrowserType)(0),                                    // 0: authentication.BrowserType
 	(DeviceType)(0),                                     // 1: authentication.DeviceType
@@ -3146,94 +3219,95 @@ var file_authentication_proto_goTypes = []any{
 	(*SignInGaiaResponse)(nil),                          // 7: authentication.SignInGaiaResponse
 	(*GaiaPairingRequestContainer)(nil),                 // 8: authentication.GaiaPairingRequestContainer
 	(*GaiaPairingResponseContainer)(nil),                // 9: authentication.GaiaPairingResponseContainer
-	(*RevokeGaiaPairingRequest)(nil),                    // 10: authentication.RevokeGaiaPairingRequest
-	(*RPCGaiaData)(nil),                                 // 11: authentication.RPCGaiaData
-	(*AuthenticationContainer)(nil),                     // 12: authentication.AuthenticationContainer
-	(*AuthMessage)(nil),                                 // 13: authentication.AuthMessage
-	(*RevokeRelayPairingRequest)(nil),                   // 14: authentication.RevokeRelayPairingRequest
-	(*RevokeRelayPairingResponse)(nil),                  // 15: authentication.RevokeRelayPairingResponse
-	(*RegisterRefreshRequest)(nil),                      // 16: authentication.RegisterRefreshRequest
-	(*RegisterRefreshResponse)(nil),                     // 17: authentication.RegisterRefreshResponse
-	(*RegisterPhoneRelayResponse)(nil),                  // 18: authentication.RegisterPhoneRelayResponse
-	(*CoordinateMessage)(nil),                           // 19: authentication.CoordinateMessage
-	(*RefreshPhoneRelayResponse)(nil),                   // 20: authentication.RefreshPhoneRelayResponse
-	(*WebEncryptionKeyResponse)(nil),                    // 21: authentication.WebEncryptionKeyResponse
-	(*ErrorResponse)(nil),                               // 22: authentication.ErrorResponse
-	(*ECDSAKeys)(nil),                                   // 23: authentication.ECDSAKeys
-	(*CurrentDeviceData)(nil),                           // 24: authentication.CurrentDeviceData
-	(*KeyData)(nil),                                     // 25: authentication.KeyData
-	(*WebAuthKey)(nil),                                  // 26: authentication.WebAuthKey
-	(*URLData)(nil),                                     // 27: authentication.URLData
-	(*TokenData)(nil),                                   // 28: authentication.TokenData
-	(*PairedData)(nil),                                  // 29: authentication.PairedData
-	(*RevokePairData)(nil),                              // 30: authentication.RevokePairData
-	(*SignInGaiaRequest_Inner)(nil),                     // 31: authentication.SignInGaiaRequest.Inner
-	(*SignInGaiaRequest_Inner_DeviceID)(nil),            // 32: authentication.SignInGaiaRequest.Inner.DeviceID
-	(*SignInGaiaRequest_Inner_Data)(nil),                // 33: authentication.SignInGaiaRequest.Inner.Data
-	(*SignInGaiaResponse_Header)(nil),                   // 34: authentication.SignInGaiaResponse.Header
-	(*SignInGaiaResponse_DeviceData)(nil),               // 35: authentication.SignInGaiaResponse.DeviceData
-	(*SignInGaiaResponse_DeviceData_DeviceWrapper)(nil), // 36: authentication.SignInGaiaResponse.DeviceData.DeviceWrapper
-	(*RPCGaiaData_UnknownContainer)(nil),                // 37: authentication.RPCGaiaData.UnknownContainer
-	(*RPCGaiaData_UnknownContainer_Item2)(nil),          // 38: authentication.RPCGaiaData.UnknownContainer.Item2
-	(*RPCGaiaData_UnknownContainer_Item4)(nil),          // 39: authentication.RPCGaiaData.UnknownContainer.Item4
-	(*RPCGaiaData_UnknownContainer_Item2_Item1)(nil),    // 40: authentication.RPCGaiaData.UnknownContainer.Item2.Item1
-	(*RPCGaiaData_UnknownContainer_Item4_Item8)(nil),    // 41: authentication.RPCGaiaData.UnknownContainer.Item4.Item8
-	(*RegisterRefreshRequest_PushRegistration)(nil),     // 42: authentication.RegisterRefreshRequest.PushRegistration
-	(*RegisterRefreshRequest_MoreParameters)(nil),       // 43: authentication.RegisterRefreshRequest.MoreParameters
-	(*RegisterRefreshRequest_Parameters)(nil),           // 44: authentication.RegisterRefreshRequest.Parameters
-	(*ErrorResponse_ErrorClass)(nil),                    // 45: authentication.ErrorResponse.ErrorClass
-	(*EmptyArr)(nil),                                    // 46: util.EmptyArr
+	(*GaiaPairingFinishData)(nil),                       // 10: authentication.GaiaPairingFinishData
+	(*RevokeGaiaPairingRequest)(nil),                    // 11: authentication.RevokeGaiaPairingRequest
+	(*RPCGaiaData)(nil),                                 // 12: authentication.RPCGaiaData
+	(*AuthenticationContainer)(nil),                     // 13: authentication.AuthenticationContainer
+	(*AuthMessage)(nil),                                 // 14: authentication.AuthMessage
+	(*RevokeRelayPairingRequest)(nil),                   // 15: authentication.RevokeRelayPairingRequest
+	(*RevokeRelayPairingResponse)(nil),                  // 16: authentication.RevokeRelayPairingResponse
+	(*RegisterRefreshRequest)(nil),                      // 17: authentication.RegisterRefreshRequest
+	(*RegisterRefreshResponse)(nil),                     // 18: authentication.RegisterRefreshResponse
+	(*RegisterPhoneRelayResponse)(nil),                  // 19: authentication.RegisterPhoneRelayResponse
+	(*CoordinateMessage)(nil),                           // 20: authentication.CoordinateMessage
+	(*RefreshPhoneRelayResponse)(nil),                   // 21: authentication.RefreshPhoneRelayResponse
+	(*WebEncryptionKeyResponse)(nil),                    // 22: authentication.WebEncryptionKeyResponse
+	(*ErrorResponse)(nil),                               // 23: authentication.ErrorResponse
+	(*ECDSAKeys)(nil),                                   // 24: authentication.ECDSAKeys
+	(*CurrentDeviceData)(nil),                           // 25: authentication.CurrentDeviceData
+	(*KeyData)(nil),                                     // 26: authentication.KeyData
+	(*WebAuthKey)(nil),                                  // 27: authentication.WebAuthKey
+	(*URLData)(nil),                                     // 28: authentication.URLData
+	(*TokenData)(nil),                                   // 29: authentication.TokenData
+	(*PairedData)(nil),                                  // 30: authentication.PairedData
+	(*RevokePairData)(nil),                              // 31: authentication.RevokePairData
+	(*SignInGaiaRequest_Inner)(nil),                     // 32: authentication.SignInGaiaRequest.Inner
+	(*SignInGaiaRequest_Inner_DeviceID)(nil),            // 33: authentication.SignInGaiaRequest.Inner.DeviceID
+	(*SignInGaiaRequest_Inner_Data)(nil),                // 34: authentication.SignInGaiaRequest.Inner.Data
+	(*SignInGaiaResponse_Header)(nil),                   // 35: authentication.SignInGaiaResponse.Header
+	(*SignInGaiaResponse_DeviceData)(nil),               // 36: authentication.SignInGaiaResponse.DeviceData
+	(*SignInGaiaResponse_DeviceData_DeviceWrapper)(nil), // 37: authentication.SignInGaiaResponse.DeviceData.DeviceWrapper
+	(*RPCGaiaData_UnknownContainer)(nil),                // 38: authentication.RPCGaiaData.UnknownContainer
+	(*RPCGaiaData_UnknownContainer_Item2)(nil),          // 39: authentication.RPCGaiaData.UnknownContainer.Item2
+	(*RPCGaiaData_UnknownContainer_Item4)(nil),          // 40: authentication.RPCGaiaData.UnknownContainer.Item4
+	(*RPCGaiaData_UnknownContainer_Item2_Item1)(nil),    // 41: authentication.RPCGaiaData.UnknownContainer.Item2.Item1
+	(*RPCGaiaData_UnknownContainer_Item4_Item8)(nil),    // 42: authentication.RPCGaiaData.UnknownContainer.Item4.Item8
+	(*RegisterRefreshRequest_PushRegistration)(nil),     // 43: authentication.RegisterRefreshRequest.PushRegistration
+	(*RegisterRefreshRequest_MoreParameters)(nil),       // 44: authentication.RegisterRefreshRequest.MoreParameters
+	(*RegisterRefreshRequest_Parameters)(nil),           // 45: authentication.RegisterRefreshRequest.Parameters
+	(*ErrorResponse_ErrorClass)(nil),                    // 46: authentication.ErrorResponse.ErrorClass
+	(*EmptyArr)(nil),                                    // 47: util.EmptyArr
 }
 var file_authentication_proto_depIdxs = []int32{
 	0,  // 0: authentication.BrowserDetails.browserType:type_name -> authentication.BrowserType
 	1,  // 1: authentication.BrowserDetails.deviceType:type_name -> authentication.DeviceType
-	13, // 2: authentication.SignInGaiaRequest.authMessage:type_name -> authentication.AuthMessage
-	31, // 3: authentication.SignInGaiaRequest.inner:type_name -> authentication.SignInGaiaRequest.Inner
-	34, // 4: authentication.SignInGaiaResponse.header:type_name -> authentication.SignInGaiaResponse.Header
-	35, // 5: authentication.SignInGaiaResponse.deviceData:type_name -> authentication.SignInGaiaResponse.DeviceData
-	28, // 6: authentication.SignInGaiaResponse.tokenData:type_name -> authentication.TokenData
+	14, // 2: authentication.SignInGaiaRequest.authMessage:type_name -> authentication.AuthMessage
+	32, // 3: authentication.SignInGaiaRequest.inner:type_name -> authentication.SignInGaiaRequest.Inner
+	35, // 4: authentication.SignInGaiaResponse.header:type_name -> authentication.SignInGaiaResponse.Header
+	36, // 5: authentication.SignInGaiaResponse.deviceData:type_name -> authentication.SignInGaiaResponse.DeviceData
+	29, // 6: authentication.SignInGaiaResponse.tokenData:type_name -> authentication.TokenData
 	3,  // 7: authentication.GaiaPairingRequestContainer.browserDetails:type_name -> authentication.BrowserDetails
 	2,  // 8: authentication.GaiaPairingResponseContainer.finishErrorCode:type_name -> authentication.GaiaPairingErrorCode
-	37, // 9: authentication.RPCGaiaData.maybeServerData:type_name -> authentication.RPCGaiaData.UnknownContainer
-	13, // 10: authentication.AuthenticationContainer.authMessage:type_name -> authentication.AuthMessage
+	38, // 9: authentication.RPCGaiaData.maybeServerData:type_name -> authentication.RPCGaiaData.UnknownContainer
+	14, // 10: authentication.AuthenticationContainer.authMessage:type_name -> authentication.AuthMessage
 	3,  // 11: authentication.AuthenticationContainer.browserDetails:type_name -> authentication.BrowserDetails
-	25, // 12: authentication.AuthenticationContainer.keyData:type_name -> authentication.KeyData
-	24, // 13: authentication.AuthenticationContainer.deviceData:type_name -> authentication.CurrentDeviceData
+	26, // 12: authentication.AuthenticationContainer.keyData:type_name -> authentication.KeyData
+	25, // 13: authentication.AuthenticationContainer.deviceData:type_name -> authentication.CurrentDeviceData
 	5,  // 14: authentication.AuthMessage.configVersion:type_name -> authentication.ConfigVersion
-	13, // 15: authentication.RevokeRelayPairingRequest.authMessage:type_name -> authentication.AuthMessage
+	14, // 15: authentication.RevokeRelayPairingRequest.authMessage:type_name -> authentication.AuthMessage
 	4,  // 16: authentication.RevokeRelayPairingRequest.browser:type_name -> authentication.Device
-	13, // 17: authentication.RegisterRefreshRequest.messageAuth:type_name -> authentication.AuthMessage
+	14, // 17: authentication.RegisterRefreshRequest.messageAuth:type_name -> authentication.AuthMessage
 	4,  // 18: authentication.RegisterRefreshRequest.currBrowserDevice:type_name -> authentication.Device
-	44, // 19: authentication.RegisterRefreshRequest.parameters:type_name -> authentication.RegisterRefreshRequest.Parameters
-	28, // 20: authentication.RegisterRefreshResponse.tokenData:type_name -> authentication.TokenData
-	19, // 21: authentication.RegisterPhoneRelayResponse.coordinates:type_name -> authentication.CoordinateMessage
+	45, // 19: authentication.RegisterRefreshRequest.parameters:type_name -> authentication.RegisterRefreshRequest.Parameters
+	29, // 20: authentication.RegisterRefreshResponse.tokenData:type_name -> authentication.TokenData
+	20, // 21: authentication.RegisterPhoneRelayResponse.coordinates:type_name -> authentication.CoordinateMessage
 	4,  // 22: authentication.RegisterPhoneRelayResponse.browser:type_name -> authentication.Device
-	28, // 23: authentication.RegisterPhoneRelayResponse.authKeyData:type_name -> authentication.TokenData
-	19, // 24: authentication.RefreshPhoneRelayResponse.coordinates:type_name -> authentication.CoordinateMessage
-	19, // 25: authentication.WebEncryptionKeyResponse.coordinates:type_name -> authentication.CoordinateMessage
-	45, // 26: authentication.ErrorResponse.class:type_name -> authentication.ErrorResponse.ErrorClass
+	29, // 23: authentication.RegisterPhoneRelayResponse.authKeyData:type_name -> authentication.TokenData
+	20, // 24: authentication.RefreshPhoneRelayResponse.coordinates:type_name -> authentication.CoordinateMessage
+	20, // 25: authentication.WebEncryptionKeyResponse.coordinates:type_name -> authentication.CoordinateMessage
+	46, // 26: authentication.ErrorResponse.class:type_name -> authentication.ErrorResponse.ErrorClass
 	4,  // 27: authentication.CurrentDeviceData.browser:type_name -> authentication.Device
 	4,  // 28: authentication.KeyData.mobile:type_name -> authentication.Device
-	23, // 29: authentication.KeyData.ecdsaKeys:type_name -> authentication.ECDSAKeys
-	26, // 30: authentication.KeyData.webAuthKeyData:type_name -> authentication.WebAuthKey
+	24, // 29: authentication.KeyData.ecdsaKeys:type_name -> authentication.ECDSAKeys
+	27, // 30: authentication.KeyData.webAuthKeyData:type_name -> authentication.WebAuthKey
 	4,  // 31: authentication.KeyData.browser:type_name -> authentication.Device
 	4,  // 32: authentication.PairedData.mobile:type_name -> authentication.Device
-	28, // 33: authentication.PairedData.tokenData:type_name -> authentication.TokenData
+	29, // 33: authentication.PairedData.tokenData:type_name -> authentication.TokenData
 	4,  // 34: authentication.PairedData.browser:type_name -> authentication.Device
 	4,  // 35: authentication.RevokePairData.revokedDevice:type_name -> authentication.Device
-	32, // 36: authentication.SignInGaiaRequest.Inner.deviceID:type_name -> authentication.SignInGaiaRequest.Inner.DeviceID
-	33, // 37: authentication.SignInGaiaRequest.Inner.someData:type_name -> authentication.SignInGaiaRequest.Inner.Data
-	36, // 38: authentication.SignInGaiaResponse.DeviceData.deviceWrapper:type_name -> authentication.SignInGaiaResponse.DeviceData.DeviceWrapper
-	40, // 39: authentication.SignInGaiaResponse.DeviceData.unknownItems2:type_name -> authentication.RPCGaiaData.UnknownContainer.Item2.Item1
-	39, // 40: authentication.SignInGaiaResponse.DeviceData.unknownItems3:type_name -> authentication.RPCGaiaData.UnknownContainer.Item4
+	33, // 36: authentication.SignInGaiaRequest.Inner.deviceID:type_name -> authentication.SignInGaiaRequest.Inner.DeviceID
+	34, // 37: authentication.SignInGaiaRequest.Inner.someData:type_name -> authentication.SignInGaiaRequest.Inner.Data
+	37, // 38: authentication.SignInGaiaResponse.DeviceData.deviceWrapper:type_name -> authentication.SignInGaiaResponse.DeviceData.DeviceWrapper
+	41, // 39: authentication.SignInGaiaResponse.DeviceData.unknownItems2:type_name -> authentication.RPCGaiaData.UnknownContainer.Item2.Item1
+	40, // 40: authentication.SignInGaiaResponse.DeviceData.unknownItems3:type_name -> authentication.RPCGaiaData.UnknownContainer.Item4
 	4,  // 41: authentication.SignInGaiaResponse.DeviceData.DeviceWrapper.device:type_name -> authentication.Device
-	38, // 42: authentication.RPCGaiaData.UnknownContainer.item2:type_name -> authentication.RPCGaiaData.UnknownContainer.Item2
-	39, // 43: authentication.RPCGaiaData.UnknownContainer.item4:type_name -> authentication.RPCGaiaData.UnknownContainer.Item4
-	40, // 44: authentication.RPCGaiaData.UnknownContainer.Item2.item1:type_name -> authentication.RPCGaiaData.UnknownContainer.Item2.Item1
-	41, // 45: authentication.RPCGaiaData.UnknownContainer.Item4.item8:type_name -> authentication.RPCGaiaData.UnknownContainer.Item4.Item8
-	42, // 46: authentication.RegisterRefreshRequest.MoreParameters.pushReg:type_name -> authentication.RegisterRefreshRequest.PushRegistration
-	46, // 47: authentication.RegisterRefreshRequest.Parameters.emptyArr:type_name -> util.EmptyArr
-	43, // 48: authentication.RegisterRefreshRequest.Parameters.moreParameters:type_name -> authentication.RegisterRefreshRequest.MoreParameters
+	39, // 42: authentication.RPCGaiaData.UnknownContainer.item2:type_name -> authentication.RPCGaiaData.UnknownContainer.Item2
+	40, // 43: authentication.RPCGaiaData.UnknownContainer.item4:type_name -> authentication.RPCGaiaData.UnknownContainer.Item4
+	41, // 44: authentication.RPCGaiaData.UnknownContainer.Item2.item1:type_name -> authentication.RPCGaiaData.UnknownContainer.Item2.Item1
+	42, // 45: authentication.RPCGaiaData.UnknownContainer.Item4.item8:type_name -> authentication.RPCGaiaData.UnknownContainer.Item4.Item8
+	43, // 46: authentication.RegisterRefreshRequest.MoreParameters.pushReg:type_name -> authentication.RegisterRefreshRequest.PushRegistration
+	47, // 47: authentication.RegisterRefreshRequest.Parameters.emptyArr:type_name -> util.EmptyArr
+	44, // 48: authentication.RegisterRefreshRequest.Parameters.moreParameters:type_name -> authentication.RegisterRefreshRequest.MoreParameters
 	49, // [49:49] is the sub-list for method output_type
 	49, // [49:49] is the sub-list for method input_type
 	49, // [49:49] is the sub-list for extension type_name
@@ -3247,18 +3321,18 @@ func file_authentication_proto_init() {
 		return
 	}
 	file_util_proto_init()
-	file_authentication_proto_msgTypes[9].OneofWrappers = []any{
+	file_authentication_proto_msgTypes[10].OneofWrappers = []any{
 		(*AuthenticationContainer_KeyData)(nil),
 		(*AuthenticationContainer_DeviceData)(nil),
 	}
-	file_authentication_proto_msgTypes[41].OneofWrappers = []any{}
+	file_authentication_proto_msgTypes[42].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_authentication_proto_rawDesc), len(file_authentication_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   43,
+			NumMessages:   44,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

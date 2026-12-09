@@ -18,6 +18,7 @@ package connector
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -39,6 +40,7 @@ import (
 	"go.mau.fi/util/jsontime"
 	"go.mau.fi/util/ptr"
 	"golang.org/x/exp/maps"
+	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/bridgev2/networkid"
@@ -76,6 +78,7 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 			})
 		}
 	case *events.ListenTemporaryError:
+		gc.resetPushStream()
 		gc.longPollingError = evt.Error
 		gc.UserLogin.BridgeState.Send(status.BridgeState{
 			StateEvent: status.StateTransientDisconnect,
@@ -83,10 +86,13 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 			Info:       map[string]any{"go_error": evt.Error.Error()},
 		})
 	case *events.ListenRecovered:
+		gc.resetPushStream()
 		gc.longPollingError = nil
+		go gc.checkPairedPhone()
 		gc.UserLogin.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
 	case *events.PhoneNotResponding:
 		gc.PhoneResponding = false
+		go gc.checkPairedPhone()
 		gc.UserLogin.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
 	case *events.PhoneRespondingAgain:
 		gc.PhoneResponding = true
@@ -148,6 +154,7 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 	case *gmproto.Conversation:
 		gc.chatInfoCache.Set(evt.ConversationID, evt)
 		if gc.noDataReceivedRecently {
+			gc.resetPushStream()
 			go gc.resyncAfterDataResume(ctx, gc.lastDataReceived)
 		}
 		gc.noDataReceivedRecently = false
@@ -156,6 +163,7 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 	//case *gmproto.Message:
 	case *libgm.WrappedMessage:
 		if gc.noDataReceivedRecently {
+			gc.resetPushStream()
 			go gc.resyncAfterDataResume(ctx, gc.lastDataReceived)
 		}
 		gc.noDataReceivedRecently = false
@@ -193,6 +201,7 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 		} else {
 			// There's an extra layer of queueing because QueueRemoteEvent calls some methods on MessageEvent,
 			// which may need to fetch conversations from the phone (to get the stable ID).
+			gc.trackQueuedMessage(evt.GetConversationID(), evt.GetMessageID(), evt.GetTimestamp())
 			select {
 			case gc.messageQueue <- evt:
 			default:
@@ -254,6 +263,7 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 	case *events.AccountChange:
 		gc.handleAccountChange(ctx, evt)
 	case *events.NoDataReceived:
+		gc.resetPushStream()
 		gc.noDataReceivedRecently = true
 		go gc.recoverReceiveStall(ctx)
 	case *events.PairSuccessful:
@@ -313,9 +323,16 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 	}
 	switch v.GetAlertType() {
 	case gmproto.AlertType_BROWSER_INACTIVE:
+		gc.resetPushStream()
 		gc.browserInactiveType = GMBrowserInactive
 		becameInactive = true
+		if lastSetActive := gc.lastAggressiveSetActive.Load(); lastSetActive != 0 && time.Since(time.Unix(0, lastSetActive)) < aggressiveSetActiveTakeoverWindow {
+			gc.aggressiveSetActiveStreak.Add(1)
+		} else {
+			gc.aggressiveSetActiveStreak.Store(0)
+		}
 	case gmproto.AlertType_BROWSER_ACTIVE:
+		gc.resetPushStream()
 		wasInactive := gc.browserInactiveType != "" || !gc.ready
 		gc.browserInactiveType = ""
 		gc.ready = true
@@ -354,11 +371,15 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 		log.Debug().Msg("Making minimal sync due to mobile database sync complete event")
 		go gc.SyncConversations(ctx, gc.lastDataReceived, true)
 	case gmproto.AlertType_BROWSER_INACTIVE_FROM_TIMEOUT:
+		gc.resetPushStream()
 		gc.browserInactiveType = GMBrowserInactiveTimeout
 		becameInactive = true
+		gc.aggressiveSetActiveStreak.Store(0)
 	case gmproto.AlertType_BROWSER_INACTIVE_FROM_INACTIVITY:
+		gc.resetPushStream()
 		gc.browserInactiveType = GMBrowserInactiveInactivity
 		becameInactive = true
+		gc.aggressiveSetActiveStreak.Store(0)
 	case gmproto.AlertType_MOBILE_DATA_CONNECTION:
 		gc.mobileData = true
 	case gmproto.AlertType_MOBILE_WIFI_CONNECTION:
@@ -376,9 +397,11 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 			gc.batteryLowAlertSent = time.Time{}
 		}
 	case gmproto.AlertType_PUSH_THROTTLE_STARTED:
+		gc.resetPushStream()
 		gc.pushThrottled.Store(true)
 		return
 	case gmproto.AlertType_PUSH_THROTTLE_ENDED:
+		gc.resetPushStream()
 		gc.pushThrottled.Store(false)
 		go gc.resyncChatsWithPendingSends(context.WithoutCancel(ctx))
 		return
@@ -387,7 +410,7 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 	}
 	if becameInactive {
 		if gc.Main.Config.AggressiveReconnect {
-			go gc.aggressiveSetActive()
+			go gc.aggressiveSetActive(int(gc.aggressiveSetActiveStreak.Load()))
 		} /* else {
 			go gc.sendMarkdownBridgeAlert(ctx, true, "Google Messages was opened in another browser. Use `set-active` to reconnect the bridge.")
 		}*/
@@ -395,14 +418,29 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 	gc.sendConnectedIfChanged()
 }
 
-func (gc *GMClient) aggressiveSetActive() {
-	sleepTimes := []int{5, 10, 30}
-	for i := 0; i < 3; i++ {
-		sleep := time.Duration(sleepTimes[i]) * time.Second
+const (
+	aggressiveSetActiveTakeoverWindow = 2 * time.Minute
+	maxAggressiveSetActiveBackoff     = 30 * time.Minute
+)
+
+func (gc *GMClient) aggressiveSetActive(takeoverStreak int) {
+	gen := gc.aggressiveSetActiveGen.Add(1)
+	sleepTimes := []time.Duration{5 * time.Second, 10 * time.Second, 30 * time.Second}
+	if takeoverStreak > 0 {
+		sleepTimes[0] = min(sleepTimes[0]<<min(takeoverStreak, 10), maxAggressiveSetActiveBackoff)
+		gc.UserLogin.Log.Warn().
+			Int("takeover_streak", takeoverStreak).
+			Stringer("backoff", sleepTimes[0]).
+			Msg("Another browser keeps taking over the session, backing off before reactivating")
+	}
+	for _, sleep := range sleepTimes {
 		gc.UserLogin.Log.Info().
 			Int("sleep_seconds", int(sleep.Seconds())).
 			Msg("Aggressively reactivating bridge session after sleep")
 		time.Sleep(sleep)
+		if gc.aggressiveSetActiveGen.Load() != gen {
+			return
+		}
 		if gc.browserInactiveType == "" {
 			gc.UserLogin.Log.Info().Msg("Bridge session became active on its own, not reactivating")
 			return
@@ -412,7 +450,8 @@ func (gc *GMClient) aggressiveSetActive() {
 		if err != nil {
 			gc.UserLogin.Log.Warn().Err(err).Msg("Failed to set self as active session")
 		} else {
-			break
+			gc.lastAggressiveSetActive.Store(time.Now().UnixNano())
+			return
 		}
 	}
 }
@@ -441,26 +480,34 @@ func (gc *GMClient) handleSettings(ctx context.Context, settings *gmproto.Settin
 	gc.phoneHasNoSIM.Store(!slices.ContainsFunc(settings.SIMCards, func(sim *gmproto.SIMCard) bool {
 		return sim.GetSIMData().GetInt1() != -1
 	}))
-	if settings.SIMCards == nil {
-		return
-	}
 	log := zerolog.Ctx(ctx)
-	changed := gc.Meta.SetSIMs(settings.SIMCards)
-	newSettings := mergeSettings(gc.Meta.Settings, settings)
-	if !gc.Meta.Settings.Equal(newSettings) {
-		gc.Meta.Settings = newSettings
-		changed = true
+	changed := false
+	if gc.Meta.Session != nil && gc.Meta.Session.IsGoogleAccount() {
+		changed = gc.Meta.SetPhoneDeviceID(settings.GetRCSSettings().GetUnknownUUID1())
+	}
+	if settings.SIMCards != nil {
+		if gc.Meta.SetSIMs(settings.SIMCards) {
+			changed = true
+		}
+		newSettings := mergeSettings(gc.Meta.Settings, settings)
+		if !gc.Meta.Settings.Equal(newSettings) {
+			gc.Meta.Settings = newSettings
+			changed = true
+		}
 	}
 	if changed {
 		log.Debug().
 			Any("sims", gc.Meta.GetSIMs()).
 			Any("rcs_settings", gc.Meta.Settings).
+			Str("phone_device_id", gc.Meta.GetPhoneDeviceID()).
 			Msg("Settings changed, saving")
 		err := gc.UserLogin.Save(ctx)
 		if err != nil {
 			log.Err(err).Msg("Failed to save SIM details")
 		}
-		gc.sendConnectedIfChanged()
+		if settings.SIMCards != nil {
+			gc.sendConnectedIfChanged()
+		}
 	}
 }
 
@@ -477,9 +524,15 @@ func (gc *GMClient) invalidateSessionIfCredentialError(ctx context.Context, err 
 	case errors.Is(err, events.ErrRequestedEntityNotFound):
 		state.Error = GMUnpaired404
 		go gc.invalidateSession(ctx, state, true, false)
+	case errors.Is(err, libgm.ErrPairingKeysRejected):
+		state.Error = GMUnpairedKeysRejected
+		go gc.invalidateSession(ctx, state, true, false)
 	case errors.Is(err, events.ErrInvalidCredentials):
 		state.Error = GMLoggedOutInvalidCreds
 		go gc.invalidateSession(ctx, state, false, true)
+	case errors.Is(err, libgm.ErrPairingPermissionDenied):
+		state.Error = GMUnpaired403
+		go gc.invalidateSession(ctx, state, true, false)
 	case errors.As(err, &httpErr) && httpErr.Action == "polling" && httpErr.Resp.StatusCode == http.StatusUnauthorized:
 		state.Error = GMLoggedOut401
 		if isWorkspaceEmail(gc.Meta.Session.Mobile.GetSourceID()) {
@@ -516,6 +569,43 @@ func (gc *GMClient) invalidateSession(ctx context.Context, state status.BridgeSt
 		gc.Client = nil
 	}
 	gc.UserLogin.BridgeState.Send(state)
+}
+
+const pairedPhoneCheckInterval = 6 * time.Hour
+
+func (gc *GMClient) checkPairedPhone() {
+	cli, sess := gc.Client, gc.Meta.Session
+	if gc.PhoneResponding || cli == nil || sess == nil || !sess.IsGoogleAccount() ||
+		!gc.phoneCheckRunning.CompareAndSwap(false, true) {
+		return
+	}
+	defer gc.phoneCheckRunning.Store(false)
+	if time.Since(gc.Meta.PhoneCheckedAt.Time) < pairedPhoneCheckInterval {
+		return
+	}
+	log := gc.UserLogin.Log.With().Str("action", "check paired phone").Logger()
+	ctx := log.WithContext(gc.Main.br.BackgroundCtx)
+	gc.Meta.PhoneCheckedAt = jsontime.UnixNow()
+	if err := gc.UserLogin.Save(ctx); err != nil {
+		log.Err(err).Msg("Failed to save paired phone check time")
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 1*time.Minute)
+	registered, err := cli.PairedPhoneRegistered(checkCtx)
+	cancel()
+	if err != nil {
+		log.Warn().Err(err).Msg("Failed to check if the paired phone is still registered")
+	} else if registered {
+		log.Debug().Msg("Paired phone is still registered on the Google account")
+	} else if gc.Client != cli || gc.PhoneResponding {
+		log.Debug().Msg("Paired phone is no longer registered, but the phone responded or the client was replaced")
+	} else {
+		log.Warn().Msg("Paired phone is no longer registered on the Google account")
+		gc.invalidateSession(ctx, status.BridgeState{
+			StateEvent: status.StateBadCredentials,
+			Error:      GMPairedPhoneGone,
+			UserAction: status.UserActionRelogin,
+		}, true, false)
+	}
 }
 
 func (gc *GMClient) hackyResetActive() {
@@ -691,14 +781,17 @@ func (m *MessageUpdateEvent) ConvertEdit(ctx context.Context, portal *bridgev2.P
 			delete(existingPartMap, part.ID)
 			oldMeta := existingPart.Metadata.(*MessageMetadata)
 			newMeta := part.DBMetadata.(*MessageMetadata)
-			if newMeta.MediaPending && oldMeta.MediaID != "" && !oldMeta.MediaPending && (oldMeta.TextHash == "" || oldMeta.TextHash == newMeta.TextHash) {
+			if (newMeta.MediaPending || newMeta.MediaFailed) && oldMeta.MediaID != "" && !oldMeta.MediaPending && !oldMeta.MediaFailed && (oldMeta.TextHash == "" || oldMeta.TextHash == newMeta.TextHash) {
 				zerolog.Ctx(ctx).Debug().
 					Str("part_id", string(part.ID)).
 					Str("old_media_id", oldMeta.MediaID).
 					Str("new_media_id", newMeta.MediaID).
 					Msg("Not replacing already bridged media with unavailable update")
-				newMeta.MediaID = oldMeta.MediaID
+				if !newMeta.MediaFailed {
+					newMeta.MediaID = oldMeta.MediaID
+				}
 				newMeta.MediaPending = false
+				newMeta.MediaFailed = false
 				part.DontBridge = true
 			}
 			editPart := part.ToEditPart(existingPart)
@@ -757,6 +850,12 @@ func (m *MessageEvent) GetPortalKey() networkid.PortalKey {
 }
 
 func (m *MessageEvent) ShouldCreatePortal() bool {
+	if conv, ok := m.g.chatInfoCache.Get(m.ConversationID); ok {
+		switch conv.GetStatus() {
+		case gmproto.ConversationStatus_SPAM_FOLDER, gmproto.ConversationStatus_DELETED, gmproto.ConversationStatus_TRASH_FOLDER:
+			return false
+		}
+	}
 	switch m.GetMessageStatus().GetStatus() {
 	case gmproto.MessageStatusType_INCOMING_COMPLETE, gmproto.MessageStatusType_OUTGOING_COMPLETE,
 		gmproto.MessageStatusType_OUTGOING_DELIVERED, gmproto.MessageStatusType_OUTGOING_DISPLAYED:
@@ -867,7 +966,7 @@ func (gc *GMClient) getChatInfoWithFetch(ctx context.Context, conversationID str
 	if ok {
 		return chatInfo
 	}
-	if ctx.Value(contextKeyNoFetch) != nil {
+	if ctx.Value(contextKeyNoFetch) != nil || !gc.PhoneResponding {
 		return nil
 	}
 	cli := gc.Client
@@ -958,6 +1057,16 @@ func getTextPart(msg *gmproto.Message) (*bridgev2.ConvertedMessagePart, string) 
 		}
 	}
 	content.Body = strings.TrimPrefix(content.Body, "\n")
+	if hasLinkPreview(msg) {
+		preview := msg.GetLinkPreview()
+		content.BeeperLinkPreviews = []*event.BeeperLinkPreview{{
+			MatchedURL: preview.GetURL(),
+			LinkPreview: event.LinkPreview{
+				Title:       preview.GetTitle(),
+				Description: preview.GetDescription(),
+			},
+		}}
+	}
 	var textHash string
 	if len(content.Body) > 0 {
 		textHash = hex.EncodeToString(textHasher.Sum(nil))
@@ -984,10 +1093,36 @@ func getTextPart(msg *gmproto.Message) (*bridgev2.ConvertedMessagePart, string) 
 			Type:              msg.GetMessageStatus().GetStatus(),
 			MessageType:       msg.GetType(),
 			TextHash:          textHash,
+			HasLinkPreview:    content.BeeperLinkPreviews != nil,
 			GlobalMediaStatus: downloadStatus,
 			GlobalPartCount:   len(msg.MessageInfo),
 		},
 	}, textHash
+}
+
+func hasLinkPreview(msg *gmproto.Message) bool {
+	preview := msg.GetLinkPreview()
+	return preview.GetURL() != "" && (preview.GetTitle() != "" || preview.GetDescription() != "")
+}
+
+func (gc *GMClient) addLinkPreviewImage(ctx context.Context, msg *gmproto.Message, preview *event.BeeperLinkPreview) {
+	if msg.GetLinkPreview().GetImageURL() == "" {
+		return
+	}
+	conn, ok := gc.Main.br.Matrix.(bridgev2.MatrixConnectorWithURLPreviews)
+	if !ok {
+		return
+	}
+	mxPreview, err := conn.GetURLPreview(mautrix.WithMaxRetries(ctx, 0), preview.MatchedURL)
+	if err != nil {
+		zerolog.Ctx(ctx).Debug().Err(err).Msg("Failed to get link preview image from homeserver")
+		return
+	}
+	preview.ImageURL = mxPreview.ImageURL
+	preview.ImageSize = mxPreview.ImageSize
+	preview.ImageWidth = mxPreview.ImageWidth
+	preview.ImageHeight = mxPreview.ImageHeight
+	preview.ImageType = mxPreview.ImageType
 }
 
 func shouldIgnoreStatus(status gmproto.MessageStatusType, isDM bool) bool {
@@ -1134,6 +1269,10 @@ func (dbm DBMessages) MessageWasEdited(new *gmproto.Message) (edited bool, chang
 		changes.
 			Str("old_text_hash", oldTextHash).
 			Str("new_text_hash", newTextHash)
+	}
+	if mainMeta := dbm.GetMainMeta(); !mainMeta.IsOutgoing && !mainMeta.HasLinkPreview && newTextHash != "" && hasLinkPreview(new) {
+		edited = true
+		changes.Bool("added_link_preview", true)
 	}
 	return
 }
@@ -1458,6 +1597,9 @@ func (gc *GMClient) ConvertGoogleMessage(ctx context.Context, portal *bridgev2.P
 	textPart, _ := getTextPart(m.Message)
 	if textPart != nil {
 		textPart.DontBridge = dontBridge
+		if !dontBridge && len(textPart.Content.BeeperLinkPreviews) > 0 {
+			gc.addLinkPreviewImage(ctx, m.Message, textPart.Content.BeeperLinkPreviews[0])
+		}
 		cm.Parts = append(cm.Parts, textPart)
 	}
 	isFirstPart := textPart == nil
@@ -1486,7 +1628,8 @@ func (gc *GMClient) ConvertGoogleMessage(ctx context.Context, portal *bridgev2.P
 				Body:    fmt.Sprintf("Waiting for attachment %s", data.MediaContent.GetMediaName()),
 			}
 		} else if contentPtr, mediaID, isThumbnail, err := gc.convertGoogleMedia(ctx, portal, intent, data.MediaContent); err != nil {
-			dbMeta.MediaPending = true
+			dbMeta.MediaFailed = isPermanentMediaError(err)
+			dbMeta.MediaPending = !dbMeta.MediaFailed
 			dbMeta.MediaID = mediaID
 			log.Err(err).Msg("Failed to copy attachment")
 			content = event.MessageEventContent{
@@ -1520,6 +1663,7 @@ func (gc *GMClient) ConvertGoogleMessage(ctx context.Context, portal *bridgev2.P
 		mergedMeta.GlobalMediaStatus = textMeta.GlobalMediaStatus
 		mergedMeta.GlobalPartCount = textMeta.GlobalPartCount
 		mergedMeta.TextHash = textMeta.TextHash
+		mergedMeta.HasLinkPreview = textMeta.HasLinkPreview
 	}
 	if m.Data != nil && base64.StdEncoding.EncodedLen(len(m.Data)) < 8192 && len(cm.Parts) > 0 {
 		extra := cm.Parts[0].Extra
@@ -1581,6 +1725,7 @@ func (gc *GMClient) convertGoogleMedia(
 		content.MSC3245Voice = &event.MSC3245Voice{}
 	}
 	requireFile := content.Info.MimeType == "" || needAudioConvert
+	mediaID = cmp.Or(msg.MediaID, msg.ThumbnailMediaID)
 	content.URL, content.File, mainErr = intent.UploadMediaStream(ctx, portal.MXID, msg.Size, requireFile, func(file io.Writer) (*bridgev2.FileStreamResult, error) {
 		var data io.ReadCloser
 		var err error
@@ -1644,6 +1789,17 @@ func (gc *GMClient) convertGoogleMedia(
 		mainErr = fmt.Errorf("%w: %w", bridgev2.ErrMediaReuploadFailed, mainErr)
 	}
 	return
+}
+
+func isPermanentMediaError(err error) bool {
+	var httpErr events.HTTPError
+	if errors.As(err, &httpErr) {
+		switch httpErr.Resp.StatusCode {
+		case http.StatusBadRequest, http.StatusNotFound, http.StatusGone:
+			return true
+		}
+	}
+	return errors.Is(err, bridgev2.ErrMediaTooLarge) || errors.Is(err, bridgev2.ErrMediaConvertFailed)
 }
 
 type fullMediaRequestKey struct {
