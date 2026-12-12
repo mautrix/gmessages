@@ -122,13 +122,20 @@ func typedHTTPResponse[T proto.Message](resp *http.Response, err error) (parsed 
 			Str("response_body", base64.StdEncoding.EncodeToString(body))
 		httpErr := events.HTTPError{Resp: resp, Body: body}
 		retErr = httpErr
-		var errorResp gmproto.ErrorResponse
-		errErr := decodeProtoResp(body, resp.Header.Get("Content-Type"), &errorResp)
+		errorResp := &gmproto.ErrorResponse{}
+		errErr := decodeProtoResp(body, resp.Header.Get("Content-Type"), errorResp)
+		if errErr != nil {
+			basicResp := &gmproto.BasicErrorResponse{}
+			if decodeProtoResp(body, resp.Header.Get("Content-Type"), basicResp) == nil {
+				logEvt = logEvt.AnErr("error_details_parse_err", errErr)
+				errorResp, errErr = &gmproto.ErrorResponse{Type: basicResp.Type, Message: basicResp.Message}, nil
+			}
+		}
 		if errErr == nil && errorResp.Message != "" {
-			logEvt = logEvt.Any("response_proto_err", &errorResp)
+			logEvt = logEvt.Any("response_proto_err", errorResp)
 			retErr = events.RequestError{
 				HTTP: &httpErr,
-				Data: &errorResp,
+				Data: errorResp,
 			}
 		} else {
 			logEvt = logEvt.AnErr("proto_parse_err", errErr)

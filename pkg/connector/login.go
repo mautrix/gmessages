@@ -52,35 +52,37 @@ const (
 )
 
 const (
-	pairingErrMsgNoDevices          = "No devices found. Make sure you've enabled account pairing in the Google Messages app on your phone."
-	pairingErrPhoneNotResponding    = "Phone not responding. Make sure your phone is connected to the internet and that account pairing is enabled in the Google Messages app. You may need to keep the app open and/or disable battery optimizations."
-	pairingErrMsgPhoneInactive      = "Google Messages on your phone hasn't connected to this Google account recently. Open Google Messages on your phone, tap your profile picture, then Device pairing, and make sure it's signed in with the same Google account. Then try again."
-	pairingErrMsgPhoneNotFound      = "Your phone isn't ready for pairing. Open Google Messages on your phone, then try again. If you switched to a different phone, remove this account and add it again."
-	pairingErrMsgIncorrectEmoji     = "Incorrect emoji chosen on phone, please try again"
-	pairingErrMsgCallerNoPermission = "Google didn't allow this account to pair with Google Messages for Web. This can happen with Google Workspace and supervised accounts, so try signing in with a personal Google account instead."
-	pairingErrMsgCancelled          = "Pairing cancelled on phone"
-	pairingErrMsgTimeout            = "Pairing timed out, please try again"
-	pairingErrMsgSuperseded         = "A newer pairing request replaced this one, please try again"
-	pairingErrMsgQRTimeout          = "Scanning QR code timed out, please try again"
-	pairingErrMsgStartUnknown       = "Failed to start login"
-	pairingErrMsgWaitUnknown        = "Failed to finish login"
-	pairingErrMsgQRRefreshUnknown   = "Failed to refresh QR code"
+	pairingErrMsgNoDevices           = "No devices found. Make sure you've enabled account pairing in the Google Messages app on your phone."
+	pairingErrPhoneNotResponding     = "Phone not responding. Make sure your phone is connected to the internet and that account pairing is enabled in the Google Messages app. You may need to keep the app open and/or disable battery optimizations."
+	pairingErrMsgPhoneInactive       = "Google Messages on your phone hasn't connected to this Google account recently. Open Google Messages on your phone, tap your profile picture, then Device pairing, and make sure it's signed in with the same Google account. Then try again."
+	pairingErrMsgPhoneNotFound       = "Your phone isn't ready for pairing. Open Google Messages on your phone, then try again. If you switched to a different phone, remove this account and add it again."
+	pairingErrMsgIncorrectEmoji      = "Incorrect emoji chosen on phone, please try again"
+	pairingErrMsgCallerNoPermission  = "Google didn't allow this account to pair with Google Messages for Web. This can happen with Google Workspace and supervised accounts, so try signing in with a personal Google account instead."
+	pairingErrMsgAttestationRequired = "Google asked for an extra security check that can't be completed here for this account right now. Opening Google Messages on your phone and trying again later has worked for some people."
+	pairingErrMsgCancelled           = "Pairing cancelled on phone"
+	pairingErrMsgTimeout             = "Pairing timed out, please try again"
+	pairingErrMsgSuperseded          = "A newer pairing request replaced this one, please try again"
+	pairingErrMsgQRTimeout           = "Scanning QR code timed out, please try again"
+	pairingErrMsgStartUnknown        = "Failed to start login"
+	pairingErrMsgWaitUnknown         = "Failed to finish login"
+	pairingErrMsgQRRefreshUnknown    = "Failed to refresh QR code"
 )
 
 var (
-	ErrPairNoDevices          = bridgev2.RespError{Err: pairingErrMsgNoDevices, ErrCode: "FI.MAU.GMESSAGES.PAIR_NO_DEVICES", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
-	ErrPairPhoneNotResponding = bridgev2.RespError{Err: pairingErrPhoneNotResponding, ErrCode: "FI.MAU.GMESSAGES.PAIR_INIT_TIMEOUT", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
-	ErrPairPhoneNotFound      = bridgev2.RespError{Err: pairingErrMsgPhoneNotFound, ErrCode: "FI.MAU.GMESSAGES.PAIR_PHONE_NOT_FOUND", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
-	ErrPairPhoneInactive      = bridgev2.RespError{Err: pairingErrMsgPhoneInactive, ErrCode: "FI.MAU.GMESSAGES.PAIR_PHONE_INACTIVE", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
-	ErrPairIncorrectEmoji     = bridgev2.RespError{Err: pairingErrMsgIncorrectEmoji, ErrCode: "FI.MAU.GMESSAGES.PAIR_INCORRECT_EMOJI", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserInput}
-	ErrPairCancelled          = bridgev2.ErrLoginCancelled.WithMessage(pairingErrMsgCancelled)
-	ErrPairTimeout            = bridgev2.ErrLoginTimedOut.WithMessage(pairingErrMsgTimeout)
-	ErrPairSuperseded         = bridgev2.ErrLoginCancelled.WithMessage(pairingErrMsgSuperseded)
-	ErrPairQRTimeout          = bridgev2.ErrLoginTimedOut.WithMessage(pairingErrMsgQRTimeout)
-	ErrPairCallerNoPermission = bridgev2.RespError{Err: pairingErrMsgCallerNoPermission, ErrCode: "FI.MAU.GMESSAGES.ACCOUNT_CANT_PAIR", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
-	ErrPairStartUnknown       = bridgev2.RespError(mautrix.MUnknown.WithMessage(pairingErrMsgStartUnknown))
-	ErrPairWaitUnknown        = bridgev2.RespError(mautrix.MUnknown.WithMessage(pairingErrMsgWaitUnknown))
-	ErrPairQRRefreshUnknown   = bridgev2.RespError(mautrix.MUnknown.WithMessage(pairingErrMsgQRRefreshUnknown))
+	ErrPairNoDevices           = bridgev2.RespError{Err: pairingErrMsgNoDevices, ErrCode: "FI.MAU.GMESSAGES.PAIR_NO_DEVICES", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
+	ErrPairPhoneNotResponding  = bridgev2.RespError{Err: pairingErrPhoneNotResponding, ErrCode: "FI.MAU.GMESSAGES.PAIR_INIT_TIMEOUT", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
+	ErrPairPhoneNotFound       = bridgev2.RespError{Err: pairingErrMsgPhoneNotFound, ErrCode: "FI.MAU.GMESSAGES.PAIR_PHONE_NOT_FOUND", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
+	ErrPairPhoneInactive       = bridgev2.RespError{Err: pairingErrMsgPhoneInactive, ErrCode: "FI.MAU.GMESSAGES.PAIR_PHONE_INACTIVE", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
+	ErrPairIncorrectEmoji      = bridgev2.RespError{Err: pairingErrMsgIncorrectEmoji, ErrCode: "FI.MAU.GMESSAGES.PAIR_INCORRECT_EMOJI", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserInput}
+	ErrPairCancelled           = bridgev2.ErrLoginCancelled.WithMessage(pairingErrMsgCancelled)
+	ErrPairTimeout             = bridgev2.ErrLoginTimedOut.WithMessage(pairingErrMsgTimeout)
+	ErrPairSuperseded          = bridgev2.ErrLoginCancelled.WithMessage(pairingErrMsgSuperseded)
+	ErrPairQRTimeout           = bridgev2.ErrLoginTimedOut.WithMessage(pairingErrMsgQRTimeout)
+	ErrPairCallerNoPermission  = bridgev2.RespError{Err: pairingErrMsgCallerNoPermission, ErrCode: "FI.MAU.GMESSAGES.ACCOUNT_CANT_PAIR", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
+	ErrPairAttestationRequired = bridgev2.RespError{Err: pairingErrMsgAttestationRequired, ErrCode: "FI.MAU.GMESSAGES.PAIR_ATTESTATION_REQUIRED", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUnsupported}
+	ErrPairStartUnknown        = bridgev2.RespError(mautrix.MUnknown.WithMessage(pairingErrMsgStartUnknown))
+	ErrPairWaitUnknown         = bridgev2.RespError(mautrix.MUnknown.WithMessage(pairingErrMsgWaitUnknown))
+	ErrPairQRRefreshUnknown    = bridgev2.RespError(mautrix.MUnknown.WithMessage(pairingErrMsgQRRefreshUnknown))
 )
 
 var LoginFlows = []bridgev2.LoginFlow{{
@@ -390,6 +392,8 @@ func (gl *GoogleLoginProcess) submitWithAuthData(ctx context.Context, ad *libgm.
 			return nil, ErrPairPhoneInactive
 		case errors.Is(err, libgm.ErrPairingInitTimeout):
 			return nil, ErrPairPhoneNotResponding
+		case errors.Is(err, events.ErrAttestationRequired):
+			return nil, ErrPairAttestationRequired
 		case errors.Is(err, events.ErrCallerNoPermission):
 			return nil, ErrPairCallerNoPermission
 		case errors.As(err, &reqErr) && reqErr.Data != nil:
