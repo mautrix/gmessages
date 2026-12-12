@@ -21,7 +21,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
 )
@@ -30,7 +29,7 @@ import (
 var BotGuardExtractJS string
 
 type BotGuardToken struct {
-	Headers http.Header
+	Headers map[string]string
 	Token   *gmproto.BotGuardToken
 }
 
@@ -61,16 +60,16 @@ func ParseBotGuardToken(raw string) (*BotGuardToken, error) {
 			Salt:        []byte(result.Salt),
 			UnknownInt3: 1,
 		},
-		Headers: http.Header{
-			"User-Agent":         {result.UserAgent},
-			"Sec-Ch-Ua":          {result.SecCHUA},
-			"Sec-Ch-Ua-Mobile":   {result.SecCHUAMobile},
-			"Sec-Ch-Ua-Platform": {result.SecCHUAPlatform},
+		Headers: map[string]string{
+			"User-Agent":         result.UserAgent,
+			"Sec-Ch-Ua":          result.SecCHUA,
+			"Sec-Ch-Ua-Mobile":   result.SecCHUAMobile,
+			"Sec-Ch-Ua-Platform": result.SecCHUAPlatform,
 		},
 	}, nil
 }
 
-func (bgt *BotGuardToken) GetHeaders() http.Header {
+func (bgt *BotGuardToken) GetHeaders() map[string]string {
 	if bgt == nil {
 		return nil
 	}

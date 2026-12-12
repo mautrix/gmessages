@@ -17,6 +17,7 @@
 package connector
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -221,6 +222,7 @@ type GoogleLoginProcess struct {
 	canReauth bool
 
 	botGuardAuthData *libgm.AuthData
+	botGuardRetry    int32
 
 	bgCancel context.CancelFunc
 }
@@ -293,7 +295,7 @@ func botguardLoginStep(cookieMap map[string]string) *bridgev2.LoginStep {
 		initialCookies = append(initialCookies, bridgev2.LoginCookie{
 			Name:     name,
 			Value:    value,
-			Domain:   googleCookieDomains[name],
+			Domain:   cmp.Or(googleCookieDomains[name], ".google.com"),
 			Secure:   !insecureCookies[name],
 			HTTPOnly: !jsReadableCookies[name],
 		})
@@ -409,7 +411,7 @@ func (gl *GoogleLoginProcess) SubmitCookies(ctx context.Context, cookies map[str
 		if botGuardToken == nil {
 			return nil, ErrPairAttestationRequired
 		}
-		botGuardToken.Token.IsRetry = 1
+		botGuardToken.Token.IsRetry = gl.botGuardRetry
 		gl.botGuardAuthData = nil
 		return gl.submitWithAuthData(ctx, ad, false, botGuardToken)
 	}
@@ -425,7 +427,7 @@ func (gl *GoogleLoginProcess) SubmitCookies(ctx context.Context, cookies map[str
 }
 
 func (gl *GoogleLoginProcess) submitWithAuthData(ctx context.Context, ad *libgm.AuthData, repair bool, botGuardToken *libgm.BotGuardToken) (*bridgev2.LoginStep, error) {
-	if botGuardToken == nil && gl.Main.Config.RequireBotGuard {
+	if botGuardToken == nil && gl.Main.Config.RequireBotGuard && !repair {
 		gl.botGuardAuthData = ad
 		return botguardLoginStep(ad.Cookies), nil
 	}
@@ -450,6 +452,10 @@ func (gl *GoogleLoginProcess) submitWithAuthData(ctx context.Context, ad *libgm.
 		zerolog.Ctx(ctx).Debug().Msg("No email found in config, can't re-pair with existing cookies")
 		return nil, nil
 	}
+	if botGuardToken == nil && gl.Main.Config.RequireBotGuard {
+		gl.botGuardAuthData = ad
+		return botguardLoginStep(ad.Cookies), nil
+	}
 	var emoji string
 	bgCtx, cancel := context.WithCancel(gl.Client.Logger.WithContext(gl.Main.br.BackgroundCtx))
 	gl.bgCancel = cancel
@@ -470,6 +476,7 @@ func (gl *GoogleLoginProcess) submitWithAuthData(ctx context.Context, ad *libgm.
 			if botGuardToken == nil {
 				cancel()
 				gl.botGuardAuthData = ad
+				gl.botGuardRetry = 1
 				return botguardLoginStep(ad.Cookies), nil
 			}
 			return nil, ErrPairAttestationRequired

@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
-	"maps"
 	"mime"
 	"net/http"
 	"time"
@@ -46,7 +45,7 @@ type protobufHTTPRequest struct {
 	Data        proto.Message
 	ContentType string
 	LongPoll    bool
-	Headers     http.Header
+	Headers     map[string]string
 }
 
 func (c *Client) makeProtobufHTTPRequestFull(ctx context.Context, params protobufHTTPRequest) (*http.Response, error) {
@@ -76,7 +75,13 @@ func (c *Client) makeProtobufHTTPRequestFull(ctx context.Context, params protobu
 			return nil, err
 		}
 		util.BuildRelayHeaders(req, params.ContentType, "*/*")
-		maps.Copy(req.Header, params.Headers)
+		for k, v := range params.Headers {
+			if v != "" {
+				req.Header.Set(k, v)
+			} else {
+				req.Header.Del(k)
+			}
+		}
 		c.AuthData.AddCookiesToRequest(req)
 		res, reqErr := client.Do(req)
 		if reqErr != nil {
