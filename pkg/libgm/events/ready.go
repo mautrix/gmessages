@@ -24,12 +24,14 @@ type AccountChange struct {
 	IsFake bool
 }
 
+const tachyonErrorClass = "type.googleapis.com/google.internal.communications.instantmessaging.v1.TachyonError"
+
 var ErrRequestedEntityNotFound = RequestError{
 	Data: &gmproto.ErrorResponse{
 		Type:    5,
 		Message: "Requested entity was not found.",
 		Class: []*gmproto.ErrorResponse_ErrorClass{{
-			Class: "type.googleapis.com/google.internal.communications.instantmessaging.v1.TachyonError",
+			Class: tachyonErrorClass,
 		}},
 	},
 }
@@ -45,6 +47,17 @@ var ErrCallerNoPermission = RequestError{
 	Data: &gmproto.ErrorResponse{
 		Type:    7,
 		Message: "The caller does not have permission",
+	},
+}
+
+var ErrAttestationRequired = RequestError{
+	Data: &gmproto.ErrorResponse{
+		Type:    7,
+		Message: "The caller does not have permission",
+		Class: []*gmproto.ErrorResponse_ErrorClass{{
+			Class:        tachyonErrorClass,
+			TachyonError: &gmproto.ErrorResponse_TachyonError{Code: 49},
+		}},
 	},
 }
 
@@ -72,9 +85,20 @@ func (re RequestError) Is(other error) bool {
 	if !errors.As(other, &otherRe) {
 		return re.HTTP != nil && errors.Is(*re.HTTP, other)
 	}
+	if otherCode := otherRe.tachyonErrorCode(); otherCode != 0 {
+		return otherRe.Data.GetType() == re.Data.GetType() && otherCode == re.tachyonErrorCode()
+	}
 	return otherRe.Data.GetType() == re.Data.GetType() &&
 		otherRe.Data.GetMessage() == re.Data.GetMessage()
-	// TODO check class?
+}
+
+func (re RequestError) tachyonErrorCode() int64 {
+	for _, class := range re.Data.GetClass() {
+		if class.GetClass() == tachyonErrorClass {
+			return class.GetTachyonError().GetCode()
+		}
+	}
+	return 0
 }
 
 type HTTPError struct {
