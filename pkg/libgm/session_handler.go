@@ -87,7 +87,7 @@ func (s *SessionHandler) postMessage(ctx context.Context, payload proto.Message)
 		url = util.SendMessageURLGoogle
 	}
 	_, err := typedHTTPResponse[*gmproto.OutgoingRPCResponse](
-		s.client.makeProtobufHTTPRequestContext(ctx, url, payload, ContentTypePBLite, false),
+		s.client.makeProtobufHTTPRequestContext(ctx, url, payload, ContentTypePBLite, false, nil),
 	)
 	if !errors.Is(err, events.ErrCallerNoPermission) {
 		s.permissionDenials.Store(0)

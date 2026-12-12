@@ -28,10 +28,10 @@ const ServerErrorRetryInterval = 1 * time.Second
 
 func (c *Client) makeProtobufHTTPRequest(url string, data proto.Message, contentType string) (*http.Response, error) {
 	ctx := c.Logger.WithContext(context.TODO())
-	return c.makeProtobufHTTPRequestContext(ctx, url, data, contentType, false)
+	return c.makeProtobufHTTPRequestContext(ctx, url, data, contentType, false, nil)
 }
 
-func (c *Client) makeProtobufHTTPRequestContext(ctx context.Context, url string, data proto.Message, contentType string, longPoll bool) (*http.Response, error) {
+func (c *Client) makeProtobufHTTPRequestContext(ctx context.Context, url string, data proto.Message, contentType string, longPoll bool, headers http.Header) (*http.Response, error) {
 	if c == nil {
 		return nil, ErrClientIsNil
 	}
@@ -58,6 +58,14 @@ func (c *Client) makeProtobufHTTPRequestContext(ctx context.Context, url string,
 			return nil, err
 		}
 		util.BuildRelayHeaders(req, contentType, "*/*")
+		for key, values := range headers {
+			req.Header.Del(key)
+			for _, value := range values {
+				if value != "" {
+					req.Header.Add(key, value)
+				}
+			}
+		}
 		c.AuthData.AddCookiesToRequest(req)
 		res, reqErr := client.Do(req)
 		if reqErr != nil {

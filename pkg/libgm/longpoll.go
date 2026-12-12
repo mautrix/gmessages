@@ -536,7 +536,7 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
 			url = util.ReceiveMessagesURLGoogle
 		}
 		connCtx, cancel := context.WithCancel(ctx)
-		resp, err := c.makeProtobufHTTPRequestContext(connCtx, url, payload, ContentTypePBLite, true)
+		resp, err := c.makeProtobufHTTPRequestContext(connCtx, url, payload, ContentTypePBLite, true, nil)
 		if err != nil {
 			cancel()
 			sleepSeconds, ok := retryIn(err)

@@ -82,11 +82,11 @@ func (c *Client) signInGaiaInitial(ctx context.Context) (*gmproto.SignInGaiaResp
 	payload := c.baseSignInGaiaPayload()
 	payload.UnknownInt3 = 1
 	return typedHTTPResponse[*gmproto.SignInGaiaResponse](
-		c.makeProtobufHTTPRequestContext(ctx, util.SignInGaiaURL, payload, ContentTypePBLite, false),
+		c.makeProtobufHTTPRequestContext(ctx, util.SignInGaiaURL, payload, ContentTypePBLite, false, nil),
 	)
 }
 
-func (c *Client) signInGaia(ctx context.Context) (*gmproto.SignInGaiaResponse, error) {
+func (c *Client) signInGaia(ctx context.Context, botGuardToken *BotGuardToken) (*gmproto.SignInGaiaResponse, error) {
 	pubKey, err := c.AuthData.RefreshKey.GetPublicKey()
 	if err != nil {
 		return nil, err
@@ -100,13 +100,14 @@ func (c *Client) signInGaia(ctx context.Context) (*gmproto.SignInGaiaResponse, e
 	payload.Inner.SomeData = &gmproto.SignInGaiaRequest_Inner_Data{
 		SomeData: key,
 	}
+	payload.Inner.BotGuardToken = botGuardToken.GetToken()
 	return typedHTTPResponse[*gmproto.SignInGaiaResponse](
-		c.makeProtobufHTTPRequestContext(ctx, util.SignInGaiaURL, payload, ContentTypePBLite, false),
+		c.makeProtobufHTTPRequestContext(ctx, util.SignInGaiaURL, payload, ContentTypePBLite, false, botGuardToken.GetHeaders()),
 	)
 }
 
-func (c *Client) signInGaiaGetToken(ctx context.Context) (*gmproto.SignInGaiaResponse, error) {
-	resp, err := c.signInGaia(ctx)
+func (c *Client) signInGaiaGetToken(ctx context.Context, botGuardToken *BotGuardToken) (*gmproto.SignInGaiaResponse, error) {
+	resp, err := c.signInGaia(ctx, botGuardToken)
 	if err != nil {
 		return nil, err
 	}
@@ -325,7 +326,7 @@ type GaiaPairingState struct {
 }
 
 func (c *Client) DoGaiaPairing(ctx context.Context, emojiCallback func(string)) error {
-	pairingEmoji, ps, err := c.StartGaiaPairing(ctx, ctx)
+	pairingEmoji, ps, err := c.StartGaiaPairing(ctx, ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -345,8 +346,8 @@ func (c *Client) DoGaiaPairing(ctx context.Context, emojiCallback func(string)) 
 	return nil
 }
 
-func (c *Client) getGaiaPrimaryDevices(ctx context.Context) ([]*primaryDeviceID, error) {
-	sigResp, err := c.signInGaiaGetToken(ctx)
+func (c *Client) getGaiaPrimaryDevices(ctx context.Context, botGuardToken *BotGuardToken) ([]*primaryDeviceID, error) {
+	sigResp, err := c.signInGaiaGetToken(ctx, botGuardToken)
 	if err != nil {
 		return nil, err
 	}
@@ -405,7 +406,7 @@ func (c *Client) PairedPhoneRegistered(ctx context.Context) (bool, error) {
 	} else if !c.AuthData.HasCookies() || c.AuthData.DestRegID == uuid.Nil {
 		return true, nil
 	}
-	sigResp, err := c.signInGaia(ctx)
+	sigResp, err := c.signInGaia(ctx, nil)
 	if err != nil {
 		return false, err
 	}
@@ -426,7 +427,7 @@ func (c *Client) HasOtherGaiaPhone(ctx context.Context) (bool, error) {
 	} else if c.AuthData.DestPhoneID == 0 || !c.AuthData.HasCookies() {
 		return false, nil
 	}
-	sigResp, err := c.signInGaia(ctx)
+	sigResp, err := c.signInGaia(ctx, nil)
 	if err != nil {
 		return false, err
 	}
@@ -436,14 +437,14 @@ func (c *Client) HasOtherGaiaPhone(ctx context.Context) (bool, error) {
 	}), nil
 }
 
-func (c *Client) StartGaiaPairing(ctx, bgCtx context.Context) (string, *PairingSession, error) {
+func (c *Client) StartGaiaPairing(ctx, bgCtx context.Context, botGuardToken *BotGuardToken) (string, *PairingSession, error) {
 	if c == nil {
 		return "", nil, ErrClientIsNil
 	}
 	if !c.AuthData.HasCookies() {
 		return "", nil, ErrNoCookies
 	}
-	primaryDevices, err := c.getGaiaPrimaryDevices(ctx)
+	primaryDevices, err := c.getGaiaPrimaryDevices(ctx, botGuardToken)
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to prepare gaia pairing: %w", err)
 	}
