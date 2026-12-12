@@ -45,6 +45,7 @@ type Config struct {
 	AlertTimeoutCount        int              `yaml:"alert_timeout_count"`
 	DataReceiveCheckInterval time.Duration    `yaml:"data_receive_check_interval"`
 	HackyStallDetect         bool             `yaml:"hacky_stall_detect"`
+	RequireBotGuard          bool             `yaml:"require_botguard"`
 
 	displaynameTemplate *template.Template `yaml:"-"`
 }
@@ -95,4 +96,5 @@ func upgradeConfig(helper up.Helper) {
 	helper.Copy(up.Int, "alert_timeout_count")
 	helper.Copy(up.Str|up.Int, "data_receive_check_interval")
 	helper.Copy(up.Bool, "hacky_stall_detect")
+	helper.Copy(up.Bool, "require_botguard")
 }
