@@ -70,7 +70,7 @@ func (gc *GMClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.Matri
 	if err != nil {
 		return nil, err
 	}
-	msg.AddPendingToSave(nil, txnID, gc.handleRemoteEcho)
+	msg.AddPendingToSave(nil, txnID, gc.HandleRemoteEcho)
 	zerolog.Ctx(ctx).Debug().
 		Str("tmp_id", string(txnID)).
 		Str("participant_id", req.GetMessagePayload().GetParticipantID()).
@@ -134,7 +134,7 @@ func isTransientSendFailure(status gmproto.SendMessageResponse_Status) bool {
 	}
 }
 
-func (gc *GMClient) handleRemoteEcho(rawEvt bridgev2.RemoteMessage, dbMessage *database.Message) (saveMessage bool, statusErr error) {
+func (gc *GMClient) HandleRemoteEcho(rawEvt bridgev2.RemoteMessage, dbMessage *database.Message) (saveMessage bool, statusErr error) {
 	if txnEvt, ok := rawEvt.(bridgev2.RemoteMessageWithTransactionID); ok {
 		gc.untrackPendingSend(txnEvt.GetTransactionID())
 	}

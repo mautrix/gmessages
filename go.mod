@@ -16,7 +16,7 @@ require (
 	golang.org/x/sync v0.25.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
-	maunium.net/go/mautrix v0.33.1-0.20261209132959-7e9dc9d610ce
+	maunium.net/go/mautrix v0.33.1-0.20261213004110-a1fca6fffd6c
 )
 
 require (

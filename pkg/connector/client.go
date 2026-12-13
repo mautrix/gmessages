@@ -123,6 +123,7 @@ type GMClient struct {
 
 var _ bridgev2.NetworkAPI = &GMClient{}
 var _ bridgev2.OutgoingTimeoutSuppressingNetworkAPI = &GMClient{}
+var _ bridgev2.RemoteEchoHandlingNetworkAPI = &GMClient{}
 
 func (gc *GMClient) SuppressOutgoingTimeouts() bool {
 	return gc.pushThrottled.Load()
