@@ -182,6 +182,14 @@ func (gc *GMClient) HandleRemoteEcho(rawEvt bridgev2.RemoteMessage, dbMessage *d
 	if meta.IsOutgoing && isSuccessfullySentStatus(meta.Type) {
 		meta.MSSSent = true
 		return true, nil
+	} else if statusErr = wrapStatusInError(meta.Type); statusErr != nil {
+		meta.MSSFailSent = true
+		if msgEvt, ok := rawEvt.(*MessageEvent); ok && meta.Type == gmproto.MessageStatusType_OUTGOING_FAILED_GENERIC {
+			if failMessage := gc.getGenericFailMessage(msgEvt.Message); failMessage != "" {
+				statusErr = statusErr.(bridgev2.MessageStatus).WithMessage(failMessage)
+			}
+		}
+		return true, statusErr
 	}
 	return true, bridgev2.ErrNoStatus
 }
