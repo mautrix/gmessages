@@ -34,7 +34,6 @@ import (
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
-	"go.mau.fi/mautrix-gmessages/pkg/libgm"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/util"
 )
@@ -96,12 +95,9 @@ func (gc *GMClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.Matri
 			// it comes back online. Keep the pending entry so the remote echo can
 			// resolve the original event (and correct the failure status) if that happens.
 			gc.trackPendingSend(txnID, req.GetConversationID())
-		} else {
-			msg.RemovePending(txnID)
-		}
-		if errors.Is(err, libgm.ErrPhoneNotResponding) {
 			return nil, bridgev2.WrapErrorInStatus(wrapSendError(err)).WithStatus(event.MessageStatusPending)
 		}
+		msg.RemovePending(txnID)
 		return nil, wrapSendError(err)
 	} else if resp.Status != gmproto.SendMessageResponse_SUCCESS {
 		zerolog.Ctx(ctx).Warn().
