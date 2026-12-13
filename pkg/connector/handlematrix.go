@@ -34,6 +34,7 @@ import (
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
+	"go.mau.fi/mautrix-gmessages/pkg/libgm"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/util"
 )
@@ -97,6 +98,9 @@ func (gc *GMClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.Matri
 			gc.trackPendingSend(txnID, req.GetConversationID())
 		} else {
 			msg.RemovePending(txnID)
+		}
+		if errors.Is(err, libgm.ErrPhoneNotResponding) {
+			return nil, bridgev2.WrapErrorInStatus(wrapSendError(err)).WithStatus(event.MessageStatusPending)
 		}
 		return nil, wrapSendError(err)
 	} else if resp.Status != gmproto.SendMessageResponse_SUCCESS {
