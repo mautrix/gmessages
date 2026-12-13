@@ -47,7 +47,7 @@
 				script.src = policy ? policy.createScriptURL(src) : src
 				script.onload = resolve
 				script.onerror = () => reject(new Error("failed to load BotGuard interpreter"))
-				(document.head || document.documentElement).appendChild(script)
+				;(document.head || document.documentElement).appendChild(script)
 			})
 		}
 		const snapshot = await new Promise((resolve) => {
@@ -65,7 +65,7 @@
 			token,
 			salt,
 			user_agent: navigator.userAgent,
-			sec_ch_ua: uaData?.brands.map((b) => `"${b.brand}"v="${b.version}"`).join(", "),
+			sec_ch_ua: uaData?.brands.map((b) => `"${b.brand}";v="${b.version}"`).join(", "),
 			sec_ch_ua_mobile: uaData ? (uaData.mobile ? "?1" : "?0") : undefined,
 			sec_ch_ua_platform: uaData?.platform ? `"${uaData.platform}"` : undefined,
 		})
