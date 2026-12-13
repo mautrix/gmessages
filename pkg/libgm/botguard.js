@@ -70,6 +70,6 @@
 			sec_ch_ua_platform: uaData?.platform ? `"${uaData.platform}"` : undefined,
 		})
 	}
-	const timeout = new Promise((resolve) => setTimeout(() => resolve(finish({ error: "timed out" })), 30000))
+	const timeout = new Promise((resolve) => setTimeout(() => resolve(finish({ error: "timed out" })), 25000))
 	return Promise.race([mint().catch((err) => finish({ error: String(err) })), timeout])
 })()
