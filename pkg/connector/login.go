@@ -289,13 +289,18 @@ var jsReadableCookies = map[string]bool{
 	"SIDCC":             true,
 }
 
+var nonDefaultCookieDomains = map[string]string{
+	"__Secure-OSID": "messages.google.com",
+	"OSID":          "messages.google.com",
+}
+
 func botguardLoginStep(cookieMap map[string]string) *bridgev2.LoginStep {
 	initialCookies := make([]bridgev2.LoginCookie, 0, len(cookieMap))
 	for name, value := range cookieMap {
 		initialCookies = append(initialCookies, bridgev2.LoginCookie{
 			Name:     name,
 			Value:    value,
-			Domain:   cmp.Or(googleCookieDomains[name], ".google.com"),
+			Domain:   cmp.Or(nonDefaultCookieDomains[name], ".google.com"),
 			Secure:   !insecureCookies[name],
 			HTTPOnly: !jsReadableCookies[name],
 		})
