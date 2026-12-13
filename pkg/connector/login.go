@@ -235,21 +235,20 @@ var (
 
 var loginStepCookies *bridgev2.LoginStep
 
-var googleCookieDomains = map[string]string{
-	"OSID":             "messages.google.com",
-	"SID":              ".google.com",
-	"HSID":             ".google.com",
-	"SSID":             ".google.com",
-	"APISID":           ".google.com",
-	"SAPISID":          ".google.com",
-	"__Secure-1PSIDTS": ".google.com",
-}
-
 func init() {
+	cookies := map[string]string{
+		"OSID":             "messages.google.com",
+		"SID":              ".google.com",
+		"HSID":             ".google.com",
+		"SSID":             ".google.com",
+		"APISID":           ".google.com",
+		"SAPISID":          ".google.com",
+		"__Secure-1PSIDTS": ".google.com",
+	}
 	requiredCookies := []string{"SID", "HSID", "OSID", "SSID", "APISID", "SAPISID"}
-	cookieFields := make([]bridgev2.LoginCookieField, len(googleCookieDomains))
+	cookieFields := make([]bridgev2.LoginCookieField, len(cookies))
 	i := 0
-	for cookie, domain := range googleCookieDomains {
+	for cookie, domain := range cookies {
 		cookieFields[i] = bridgev2.LoginCookieField{
 			ID:       cookie,
 			Required: slices.Contains(requiredCookies, cookie),
