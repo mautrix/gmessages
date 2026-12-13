@@ -33,7 +33,7 @@ var generalCaps = &bridgev2.NetworkGeneralCapabilities{
 	DisappearingMessages: false,
 	AggressiveUpdateInfo: false,
 	OutgoingMessageTimeouts: &bridgev2.OutgoingTimeoutConfig{
-		NoEchoTimeout: 1 * time.Minute,
+		NoEchoTimeout: pendingSendTrackMaxAge,
 		NoEchoMessage: "phone has not confirmed message delivery",
 		NoAckTimeout:  pendingSendTrackMaxAge,
 		NoAckMessage:  "phone is not responding",
