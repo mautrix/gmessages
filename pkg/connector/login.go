@@ -407,7 +407,11 @@ func (gl *GoogleLoginProcess) doOverrideLogin(ctx context.Context, cookies map[s
 
 func (gl *GoogleLoginProcess) SubmitCookies(ctx context.Context, cookies map[string]string) (*bridgev2.LoginStep, error) {
 	botGuardToken, err := libgm.ParseBotGuardToken(cookies[loginFieldBotGuardToken])
-	if err != nil {
+	if clientErr, ok := errors.AsType[libgm.BotGuardClientError](err); ok {
+		zerolog.Ctx(ctx).Warn().Str(zerolog.ErrorFieldName, clientErr.Message).
+			Msg("Client failed to generate BotGuard token")
+		return nil, ErrPairAttestationRequired.WithInternalError(err)
+	} else if err != nil {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to parse botguard token from login cookies")
 		return nil, bridgev2.RespError(mautrix.MInvalidParam.WithMessage("Failed to parse botguard token"))
 	}

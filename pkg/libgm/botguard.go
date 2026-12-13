@@ -33,24 +33,34 @@ type BotGuardToken struct {
 	Token   *gmproto.BotGuardToken
 }
 
+type tokenFromJS struct {
+	Token string `json:"token"`
+	Salt  string `json:"salt"`
+	Error string `json:"error"`
+
+	SecCHUA         string `json:"sec_ch_ua"`
+	SecCHUAMobile   string `json:"sec_ch_ua_mobile"`
+	SecCHUAPlatform string `json:"sec_ch_ua_platform"`
+	UserAgent       string `json:"user_agent"`
+}
+
+type BotGuardClientError struct {
+	Message string
+}
+
+func (bge BotGuardClientError) Error() string {
+	return fmt.Sprintf("webview failed to create BotGuard token: %s", bge.Message)
+}
+
 func ParseBotGuardToken(raw string) (*BotGuardToken, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	var result struct {
-		Token string `json:"token"`
-		Salt  string `json:"salt"`
-		Error string `json:"error"`
-
-		SecCHUA         string `json:"sec_ch_ua"`
-		SecCHUAMobile   string `json:"sec_ch_ua_mobile"`
-		SecCHUAPlatform string `json:"sec_ch_ua_platform"`
-		UserAgent       string `json:"user_agent"`
-	}
+	var result tokenFromJS
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		return nil, fmt.Errorf("failed to parse BotGuard token: %w", err)
 	} else if result.Error != "" {
-		return nil, fmt.Errorf("webview failed to create BotGuard token: %s", result.Error)
+		return nil, BotGuardClientError{Message: result.Error}
 	} else if result.Token == "" || result.Salt == "" {
 		return nil, errors.New("BotGuard token is empty")
 	}
