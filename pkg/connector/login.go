@@ -48,7 +48,6 @@ const (
 	LoginStepIDQR       = "fi.mau.gmessages.qr"
 	LoginStepIDGoogle   = "fi.mau.gmessages.google_account"
 	LoginStepIDBotGuard = "fi.mau.gmessages.botguard"
-	LoginStepIDPrepare  = "fi.mau.gmessages.prepare"
 	LoginStepIDEmoji    = "fi.mau.gmessages.emoji"
 	LoginStepIDComplete = "fi.mau.gmessages.complete"
 )
@@ -223,7 +222,6 @@ type GoogleLoginProcess struct {
 
 	botGuardAuthData *libgm.AuthData
 	botGuardRepair   bool
-	botGuardStep     *bridgev2.LoginStep
 
 	bgCancel context.CancelFunc
 }
@@ -460,15 +458,7 @@ func (gl *GoogleLoginProcess) submitWithAuthData(ctx context.Context, ad *libgm.
 				return nil, ErrPairAttestationRequired
 			}
 			gl.botGuardAuthData, gl.botGuardRepair = ad, repair
-			gl.botGuardStep = botGuardLoginStep(ad.Cookies, extractJS)
-			return &bridgev2.LoginStep{
-				Type:         bridgev2.LoginStepTypeDisplayAndWait,
-				StepID:       LoginStepIDPrepare,
-				Instructions: msgStepBotGuardInstructions.Message(),
-				DisplayAndWaitParams: &bridgev2.LoginDisplayAndWaitParams{
-					Type: bridgev2.LoginDisplayTypeNothing,
-				},
-			}, nil
+			return botGuardLoginStep(ad.Cookies, extractJS), nil
 		case errors.Is(err, events.ErrAttestationRequired):
 			return nil, ErrPairAttestationRequired
 		case errors.Is(err, events.ErrCallerNoPermission):
@@ -492,10 +482,6 @@ func (gl *GoogleLoginProcess) submitWithAuthData(ctx context.Context, ad *libgm.
 }
 
 func (gl *GoogleLoginProcess) Wait(ctx context.Context) (*bridgev2.LoginStep, error) {
-	if step := gl.botGuardStep; step != nil {
-		gl.botGuardStep = nil
-		return step, nil
-	}
 	defer func() {
 		if c := gl.bgCancel; c != nil {
 			c()
