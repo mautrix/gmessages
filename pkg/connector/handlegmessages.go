@@ -986,7 +986,7 @@ func (m *MessageEvent) getChatInfo(ctx context.Context, portal *bridgev2.Portal)
 		info.Members.IsFull = true
 		info.Members.MemberMap[sender.Sender] = bridgev2.ChatMember{
 			EventSender: sender,
-			UserInfo:    m.g.wrapParticipantInfo(ctx, ghost, m.GetSenderParticipant()),
+			UserInfo:    m.g.wrapParticipantInfo(ctx, ghost, m.GetSenderParticipant(), &participantThumbnails{}),
 		}
 	}
 	return info, nil
