@@ -32,7 +32,7 @@ func TestConfigSyncCountDefaults(t *testing.T) {
 	cfg := upgradeAndParseConfig(t, "displayname_template: '{{.FullName}}'\n")
 	assert.Equal(t, 25, cfg.InitialChatSyncCount)
 	assert.Equal(t, 0, cfg.InitialArchiveSyncCount)
-	assert.Equal(t, []gmproto.ListConversationsRequest_Folder{inbox}, cfg.recentSyncFolders())
+	assert.Equal(t, []folderSyncLimit{{inbox, 25}}, cfg.recentSyncFolders())
 	assert.Empty(t, cfg.initialSyncFolders())
 }
 
@@ -47,15 +47,16 @@ func TestSyncFolders(t *testing.T) {
 		name    string
 		inbox   int
 		archive int
-		recent  []gmproto.ListConversationsRequest_Folder
+		recent  []folderSyncLimit
 		initial []folderSyncLimit
 	}{
-		{"small inbox count", 10, 0, []gmproto.ListConversationsRequest_Folder{inbox}, nil},
-		{"large inbox count", 100, 0, []gmproto.ListConversationsRequest_Folder{inbox}, []folderSyncLimit{{inbox, 100}}},
-		{"all inbox", -1, 0, []gmproto.ListConversationsRequest_Folder{inbox}, []folderSyncLimit{{inbox, -1}}},
-		{"small archive count", 25, 10, []gmproto.ListConversationsRequest_Folder{inbox, archive}, nil},
-		{"large archive count", 25, 50, []gmproto.ListConversationsRequest_Folder{inbox, archive}, []folderSyncLimit{{archive, 50}}},
-		{"everything", -1, -1, []gmproto.ListConversationsRequest_Folder{inbox, archive}, []folderSyncLimit{{inbox, -1}, {archive, -1}}},
+		{"no inbox", 0, 0, nil, nil},
+		{"small inbox count", 10, 0, []folderSyncLimit{{inbox, 10}}, nil},
+		{"large inbox count", 100, 0, []folderSyncLimit{{inbox, 25}}, []folderSyncLimit{{inbox, 100}}},
+		{"all inbox", -1, 0, []folderSyncLimit{{inbox, 25}}, []folderSyncLimit{{inbox, -1}}},
+		{"small counts", 10, 5, []folderSyncLimit{{inbox, 10}, {archive, 5}}, nil},
+		{"large archive count", 25, 50, []folderSyncLimit{{inbox, 25}, {archive, 25}}, []folderSyncLimit{{archive, 50}}},
+		{"everything", -1, -1, []folderSyncLimit{{inbox, 25}, {archive, 25}}, []folderSyncLimit{{inbox, -1}, {archive, -1}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := &Config{InitialChatSyncCount: tc.inbox, InitialArchiveSyncCount: tc.archive}
@@ -154,16 +155,22 @@ func TestListConversationPagesError(t *testing.T) {
 
 func TestListRecentConversations(t *testing.T) {
 	fake := &fakeConversationList{folders: map[gmproto.ListConversationsRequest_Folder]int{inbox: 92, archive: 4}}
-	convs, err := listRecentConversations(context.Background(), fake.list, (&Config{}).recentSyncFolders(), reconnectSyncCount)
+	convs, err := listRecentConversations(context.Background(), fake.list, (&Config{InitialChatSyncCount: 25}).recentSyncFolders())
 	require.NoError(t, err)
 	assert.Len(t, convs, 25)
 	require.Len(t, fake.requests, 1)
 	assert.Equal(t, inbox, fake.requests[0].GetFolder())
 
 	fake.requests = nil
-	convs, err = listRecentConversations(context.Background(), fake.list, (&Config{InitialArchiveSyncCount: 10}).recentSyncFolders(), reconnectSyncCount)
+	convs, err = listRecentConversations(context.Background(), fake.list, (&Config{InitialChatSyncCount: 10, InitialArchiveSyncCount: 2}).recentSyncFolders())
 	require.NoError(t, err)
-	assert.Len(t, convs, 29)
-	require.Len(t, fake.requests, 2)
+	assert.Len(t, convs, 12)
+	assert.Equal(t, []int64{10, 2}, requestCounts(fake.requests))
 	assert.Equal(t, archive, fake.requests[1].GetFolder())
+
+	fake.requests = nil
+	convs, err = listRecentConversations(context.Background(), fake.list, (&Config{}).recentSyncFolders())
+	require.NoError(t, err)
+	assert.Empty(t, convs)
+	assert.Empty(t, fake.requests)
 }
