@@ -59,6 +59,10 @@ func (c *Client) handleGaiaPairingEvent(msg *IncomingRPCMessage) {
 	c.Logger.Debug().Any("evt", msg.Gaia).Msg("Gaia event")
 }
 
+func (c *Client) gaiaDeviceID() string {
+	return fmt.Sprintf("messages-web-%x", c.AuthData.SessionID[:])
+}
+
 func (c *Client) baseSignInGaiaPayload() *gmproto.SignInGaiaRequest {
 	return &gmproto.SignInGaiaRequest{
 		AuthMessage: &gmproto.AuthMessage{
@@ -69,7 +73,7 @@ func (c *Client) baseSignInGaiaPayload() *gmproto.SignInGaiaRequest {
 		Inner: &gmproto.SignInGaiaRequest_Inner{
 			DeviceID: &gmproto.SignInGaiaRequest_Inner_DeviceID{
 				UnknownInt1: 3,
-				DeviceID:    fmt.Sprintf("messages-web-%x", c.AuthData.SessionID[:]),
+				DeviceID:    c.gaiaDeviceID(),
 			},
 		},
 		Network: util.GoogleNetwork,

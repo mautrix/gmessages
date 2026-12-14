@@ -235,8 +235,10 @@ message RegisterRefreshRequest {
     }
 
     message Parameters {
+        SignInGaiaRequest.Inner.DeviceID deviceID = 1;
         optional util.EmptyArr emptyArr = 9;
         optional MoreParameters moreParameters = 23;
+        BotGuardToken botGuardToken = 39;
     }
 
     AuthMessage messageAuth = 1;

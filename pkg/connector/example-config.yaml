@@ -33,3 +33,6 @@ data_receive_check_interval: 2h55m
 # within the data receive check interval defined above?
 hacky_stall_detect: false
 require_botguard: false
+# URL of a BotGuard minter that signs auth token refreshes for Google account logins,
+# like Messages for Web does. Leave empty to refresh without a BotGuard token.
+botguard_minter_url:
