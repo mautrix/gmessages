@@ -95,6 +95,17 @@ func (f *fakeConversationList) list(_ context.Context, req *gmproto.ListConversa
 	return resp, nil
 }
 
+func collectPages(ctx context.Context, list listConversationsFunc, folder gmproto.ListConversationsRequest_Folder, limit int) ([]*gmproto.Conversation, error) {
+	var convs []*gmproto.Conversation
+	for page, err := range listConversationPages(ctx, list, folder, limit, 0) {
+		if err != nil {
+			return convs, err
+		}
+		convs = append(convs, page...)
+	}
+	return convs, nil
+}
+
 func requestCounts(reqs []*gmproto.ListConversationsRequest) []int64 {
 	counts := make([]int64, len(reqs))
 	for i, req := range reqs {
@@ -105,7 +116,7 @@ func requestCounts(reqs []*gmproto.ListConversationsRequest) []int64 {
 
 func TestListConversationPagesLimit(t *testing.T) {
 	fake := &fakeConversationList{folders: map[gmproto.ListConversationsRequest_Folder]int{archive: 200}}
-	convs, err := listConversationPages(context.Background(), fake.list, archive, 60)
+	convs, err := collectPages(context.Background(), fake.list, archive, 60)
 	require.NoError(t, err)
 	require.Len(t, convs, 60)
 	assert.Equal(t, "ARCHIVE-0", convs[0].GetConversationID())
@@ -118,7 +129,7 @@ func TestListConversationPagesLimit(t *testing.T) {
 
 func TestListConversationPagesUnlimited(t *testing.T) {
 	fake := &fakeConversationList{folders: map[gmproto.ListConversationsRequest_Folder]int{inbox: 92}}
-	convs, err := listConversationPages(context.Background(), fake.list, inbox, -1)
+	convs, err := collectPages(context.Background(), fake.list, inbox, -1)
 	require.NoError(t, err)
 	assert.Len(t, convs, 92)
 	assert.Equal(t, []int64{25, 25, 25, 25}, requestCounts(fake.requests))
@@ -126,7 +137,7 @@ func TestListConversationPagesUnlimited(t *testing.T) {
 
 func TestListConversationPagesFolderSmallerThanLimit(t *testing.T) {
 	fake := &fakeConversationList{folders: map[gmproto.ListConversationsRequest_Folder]int{archive: 4}}
-	convs, err := listConversationPages(context.Background(), fake.list, archive, 100)
+	convs, err := collectPages(context.Background(), fake.list, archive, 100)
 	require.NoError(t, err)
 	assert.Len(t, convs, 4)
 	assert.Len(t, fake.requests, 1)
@@ -141,7 +152,7 @@ func TestListConversationPagesStopsOnRepeatedCursor(t *testing.T) {
 			Cursor:        &gmproto.Cursor{LastItemID: "same"},
 		}, nil
 	}
-	convs, err := listConversationPages(context.Background(), list, inbox, -1)
+	convs, err := collectPages(context.Background(), list, inbox, -1)
 	require.NoError(t, err)
 	assert.Len(t, convs, 2)
 	assert.Equal(t, 2, calls)
@@ -149,7 +160,7 @@ func TestListConversationPagesStopsOnRepeatedCursor(t *testing.T) {
 
 func TestListConversationPagesError(t *testing.T) {
 	fake := &fakeConversationList{folders: map[gmproto.ListConversationsRequest_Folder]int{inbox: 100}, failAt: 2}
-	_, err := listConversationPages(context.Background(), fake.list, inbox, -1)
+	_, err := collectPages(context.Background(), fake.list, inbox, -1)
 	assert.ErrorContains(t, err, "failed to list INBOX conversations")
 }
 

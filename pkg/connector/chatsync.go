@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"runtime/debug"
 	"slices"
 	"time"
@@ -116,40 +117,51 @@ func listRecentConversations(ctx context.Context, list listConversationsFunc, fo
 }
 
 // listConversationPages lists up to limit conversations in the folder by following the
-// response cursor. A negative limit lists the whole folder.
-func listConversationPages(ctx context.Context, list listConversationsFunc, folder gmproto.ListConversationsRequest_Folder, limit int) ([]*gmproto.Conversation, error) {
-	var convs []*gmproto.Conversation
-	var cursor *gmproto.Cursor
-	for limit < 0 || len(convs) < limit {
-		count := chatListPageSize
-		if limit >= 0 {
-			count = min(count, limit-len(convs))
+// response cursor, waiting pageDelay before fetching each page after the first. A negative
+// limit lists the whole folder.
+func listConversationPages(ctx context.Context, list listConversationsFunc, folder gmproto.ListConversationsRequest_Folder, limit int, pageDelay time.Duration) iter.Seq2[[]*gmproto.Conversation, error] {
+	return func(yield func([]*gmproto.Conversation, error) bool) {
+		var cursor *gmproto.Cursor
+		var listed int
+		for limit < 0 || listed < limit {
+			if listed > 0 && pageDelay > 0 {
+				select {
+				case <-time.After(pageDelay):
+				case <-ctx.Done():
+					yield(nil, ctx.Err())
+					return
+				}
+			}
+			count := chatListPageSize
+			if limit >= 0 {
+				count = min(count, limit-listed)
+			}
+			resp, err := list(ctx, &gmproto.ListConversationsRequest{
+				Count:  int64(count),
+				Folder: folder,
+				Cursor: cursor,
+			})
+			if err != nil {
+				yield(nil, fmt.Errorf("failed to list %s conversations: %w", folder, err))
+				return
+			}
+			page := resp.GetConversations()
+			if limit >= 0 && listed+len(page) > limit {
+				page = page[:limit-listed]
+			}
+			listed += len(page)
+			next := resp.GetCursor()
+			zerolog.Ctx(ctx).Debug().
+				Stringer("folder", folder).
+				Int("page_count", len(page)).
+				Bool("has_next_page", next != nil).
+				Msg("Listed chat list page")
+			if !yield(page, nil) || len(page) == 0 || next == nil || proto.Equal(next, cursor) {
+				return
+			}
+			cursor = next
 		}
-		resp, err := list(ctx, &gmproto.ListConversationsRequest{
-			Count:  int64(count),
-			Folder: folder,
-			Cursor: cursor,
-		})
-		if err != nil {
-			return convs, fmt.Errorf("failed to list %s conversations: %w", folder, err)
-		}
-		page := resp.GetConversations()
-		convs = append(convs, page...)
-		next := resp.GetCursor()
-		zerolog.Ctx(ctx).Debug().
-			Stringer("folder", folder).
-			Int("page_count", len(page)).
-			Bool("has_next_page", next != nil).
-			Msg("Listed chat list page")
-		if len(page) == 0 || next == nil || proto.Equal(next, cursor) {
-			break
-		}
-		cursor = next
 	}
-	if limit >= 0 && len(convs) > limit {
-		convs = convs[:limit]
-	}
-	return convs, nil
 }
 
 func (gc *GMClient) SyncConversations(ctx context.Context, lastDataReceived time.Time, minimalSync bool) (foundGap bool, err error) {
@@ -232,19 +244,20 @@ func (gc *GMClient) syncChatList(ctx context.Context) {
 	}()
 	var chatCount int
 	for _, folder := range gc.Main.Config.initialSyncFolders() {
-		log.Info().Stringer("folder", folder.Folder).Int("limit", folder.Limit).Msg("Syncing chat list folder")
-		convs, err := listConversationPages(ctx, gc.Client.ListConversations, folder.Folder, folder.Limit)
-		if err != nil {
-			log.Err(err).Stringer("folder", folder.Folder).Int("chat_count", chatCount+len(convs)).Msg("Failed to sync chat list")
-			return
+		if chatCount > 0 {
+			select {
+			case <-time.After(chatListSyncPageDelay):
+			case <-ctx.Done():
+				return
+			}
 		}
-		for page := range slices.Chunk(convs, chatListPageSize) {
-			if chatCount > 0 {
-				select {
-				case <-time.After(chatListSyncPageDelay):
-				case <-ctx.Done():
-					return
+		log.Info().Stringer("folder", folder.Folder).Int("limit", folder.Limit).Msg("Syncing chat list folder")
+		for page, err := range listConversationPages(ctx, gc.Client.ListConversations, folder.Folder, folder.Limit, chatListSyncPageDelay) {
+			if err != nil {
+				if ctx.Err() == nil {
+					log.Err(err).Stringer("folder", folder.Folder).Int("chat_count", chatCount).Msg("Failed to sync chat list")
 				}
+				return
 			}
 			for _, conv := range page {
 				gc.chatInfoCache.GetOrSet(conv.ConversationID, conv)
