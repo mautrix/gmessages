@@ -873,6 +873,16 @@ func (m *MessageEvent) ShouldCreatePortal() bool {
 }
 
 func (m *MessageEvent) GetChatInfo(ctx context.Context, portal *bridgev2.Portal) (*bridgev2.ChatInfo, error) {
+	info, err := m.getChatInfo(ctx, portal)
+	if err != nil {
+		// bridgev2 still tries to create the room after an error, and room creation calls
+		// GMClient.GetChatInfo, so hand it this error instead of asking the phone again.
+		m.g.chatInfoErrors.Set(m.ConversationID, chatInfoError{err: err, at: time.Now()})
+	}
+	return info, err
+}
+
+func (m *MessageEvent) getChatInfo(ctx context.Context, portal *bridgev2.Portal) (*bridgev2.ChatInfo, error) {
 	if failedAt, failed := m.g.chatInfoFetchFailed.Get(m.ConversationID); !failed || time.Since(failedAt) > chatInfoFetchCooldown {
 		info, err := m.g.GetChatInfo(ctx, portal)
 		if !errors.Is(err, libgm.ErrPhoneNotResponding) {
