@@ -420,11 +420,7 @@ func (c *Client) onPhoneActivity(source string) {
 func (c *Client) requestUpdatesAfterGap(log *zerolog.Logger, reason string) {
 	c.triggerEvent(&events.NoDataReceived{})
 	go func() {
-		err := c.sessionHandler.sendMessageNoResponse(log.WithContext(context.TODO()), SendMessageParams{
-			Action:    gmproto.ActionType_GET_UPDATES,
-			OmitTTL:   true,
-			RequestID: c.sessionHandler.sessionID,
-		})
+		err := c.getUpdates(log.WithContext(context.TODO()), false)
 		if err != nil {
 			log.Err(err).Str("reason", reason).Msg("Failed to send extra GET_UPDATES call")
 		} else {

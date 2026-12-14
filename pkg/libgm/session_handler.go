@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
+	"go.mau.fi/util/exsync"
 	"golang.org/x/exp/slices"
 	"google.golang.org/protobuf/proto"
 
@@ -57,14 +58,16 @@ type SessionHandler struct {
 	ackTicker  *time.Ticker
 	ackStop    chan struct{}
 
-	sessionID string
+	sessionID         atomic.Pointer[string]
+	getUpdatesLock    exsync.ChanMutex
+	getUpdatesWaiters *exsync.Map[context.Context, context.CancelCauseFunc]
 
 	permissionDenials atomic.Int32
 }
 
 func (s *SessionHandler) ResetSessionID() {
 	if s != nil {
-		s.sessionID = uuid.NewString()
+		s.sessionID.Store(new(uuid.NewString()))
 	}
 }
 
@@ -169,6 +172,9 @@ func (s *SessionHandler) cancelResponse(requestID string, ch chan *IncomingRPCMe
 }
 
 func (s *SessionHandler) cancelAllResponseWaiters() {
+	for _, cancel := range s.getUpdatesWaiters.Iter() {
+		cancel(ErrConnectionClosed)
+	}
 	s.responseWaitersLock.Lock()
 	defer s.responseWaitersLock.Unlock()
 	for requestID, ch := range s.responseWaiters {
@@ -299,7 +305,7 @@ func (s *SessionHandler) buildMessage(params SendMessageParams) (string, proto.M
 		return "", nil, ErrClientIsNil
 	}
 	var err error
-	sessionID := s.client.sessionHandler.sessionID
+	sessionID := s.client.CurrentSessionID()
 
 	requestID := params.RequestID
 	if requestID == "" {

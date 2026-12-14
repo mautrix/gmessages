@@ -20,6 +20,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/exhttp"
+	"go.mau.fi/util/exsync"
+	"go.mau.fi/util/ptr"
 
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/crypto"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/events"
@@ -195,7 +197,9 @@ func NewAuthData() *AuthData {
 
 func NewClient(authData *AuthData, pk *PushKeys, logger zerolog.Logger, httpSettings exhttp.ClientSettings) *Client {
 	sessionHandler := &SessionHandler{
-		responseWaiters: make(map[string]chan<- *IncomingRPCMessage),
+		responseWaiters:   make(map[string]chan<- *IncomingRPCMessage),
+		getUpdatesWaiters: exsync.NewMap[context.Context, context.CancelCauseFunc](),
+		getUpdatesLock:    exsync.NewChanMutex(),
 	}
 	cli := &Client{
 		AuthData:       authData,
@@ -221,7 +225,7 @@ func (c *Client) CurrentSessionID() string {
 	if c == nil {
 		return ""
 	}
-	return c.sessionHandler.sessionID
+	return ptr.Val(c.sessionHandler.sessionID.Load())
 }
 
 var ErrClientIsNil = errors.New("client is nil")
