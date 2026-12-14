@@ -384,22 +384,25 @@ func (gl *GoogleLoginProcess) doOverrideLogin(ctx context.Context, cookies map[s
 			Str("old_login", meta.Session.Mobile.GetSourceID()).
 			Str("new_login", cli.Client.Config.GetDeviceInfo().GetEmail()).
 			Msg("Reauthenticated with wrong account")
-	} else if err = cli.Client.Connect(bgCtx); err != nil {
-		zerolog.Ctx(ctx).Err(err).Msg("Failed to reconnect existing client after Google relogin")
 	} else {
-		err = gl.Override.Save(ctx)
-		if err != nil {
-			err = fmt.Errorf("failed to save cookies after relogin: %w", err)
+		cli.Disconnect()
+		if err = cli.Client.Connect(bgCtx); err != nil {
+			zerolog.Ctx(ctx).Err(err).Msg("Failed to reconnect existing client after Google relogin")
+		} else {
+			err = gl.Override.Save(ctx)
+			if err != nil {
+				err = fmt.Errorf("failed to save cookies after relogin: %w", err)
+			}
+			return &bridgev2.LoginStep{
+				Type:         bridgev2.LoginStepTypeComplete,
+				StepID:       LoginStepIDComplete,
+				Instructions: msgStepReauthInstructions.Message(),
+				CompleteParams: &bridgev2.LoginCompleteParams{
+					UserLoginID: gl.Override.ID,
+					UserLogin:   gl.Override,
+				},
+			}, err
 		}
-		return &bridgev2.LoginStep{
-			Type:         bridgev2.LoginStepTypeComplete,
-			StepID:       LoginStepIDComplete,
-			Instructions: msgStepReauthInstructions.Message(),
-			CompleteParams: &bridgev2.LoginCompleteParams{
-				UserLoginID: gl.Override.ID,
-				UserLogin:   gl.Override,
-			},
-		}, err
 	}
 	meta.Session.SetCookies(nil)
 	return nil, nil
