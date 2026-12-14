@@ -18,6 +18,7 @@ package connector
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"go.mau.fi/util/ffmpeg"
@@ -62,7 +63,7 @@ func (gc *GMConnector) GetCapabilities() *bridgev2.NetworkGeneralCapabilities {
 }
 
 func (gc *GMConnector) GetBridgeInfoVersion() (info, caps int) {
-	return 3, 9
+	return 3, 10
 }
 
 // The phone will compress outgoing media on MMS, so we don't need to limit it
@@ -114,117 +115,121 @@ var fileMimes = map[string]event.CapabilitySupportLevel{
 	"text/*":        event.CapLevelFullySupported,
 }
 
-var voiceMimes = map[string]event.CapabilitySupportLevel{
-	"audio/ogg": supportedIfFFmpeg(),
-	"audio/mp4": event.CapLevelFullySupported,
-}
-
 var gifMimes = map[string]event.CapabilitySupportLevel{
 	"image/gif": event.CapLevelFullySupported,
 }
 
-var rcsCaps = &event.RoomFeatures{
-	ID: capID("rcs"),
-	File: event.FileFeatureMap{
-		event.MsgImage: {
-			MimeTypes: imageMimes,
-			Caption:   event.CapLevelRejected,
-			MaxSize:   MaxFileSize,
-		},
-		event.MsgAudio: {
-			MimeTypes: audioMimes,
-			Caption:   event.CapLevelRejected,
-			MaxSize:   MaxFileSize,
-		},
-		event.MsgVideo: {
-			MimeTypes: videoMimes,
-			Caption:   event.CapLevelRejected,
-			MaxSize:   MaxFileSize,
-		},
-		event.MsgFile: {
-			MimeTypes: fileMimes,
-			Caption:   event.CapLevelRejected,
-			MaxSize:   MaxFileSize,
-		},
-		event.CapMsgVoice: {
-			MimeTypes: voiceMimes,
-			Caption:   event.CapLevelRejected,
-			MaxSize:   MaxFileSize,
-		},
-		event.CapMsgGIF: {
-			MimeTypes: gifMimes,
-			Caption:   event.CapLevelRejected,
-			MaxSize:   MaxFileSize,
-		},
-		event.CapMsgSticker: {
-			MimeTypes: imageMimes,
-			MaxSize:   MaxFileSize,
-		},
-	},
-	State: event.StateFeatureMap{
-		event.StateRoomName.Type: {Level: event.CapLevelFullySupported},
-	},
-	MemberActions: event.MemberFeatureMap{
-		event.MemberActionInvite: event.CapLevelFullySupported,
-		event.MemberActionKick:   event.CapLevelFullySupported,
-		event.MemberActionLeave:  event.CapLevelFullySupported,
-	},
-	Reply:               event.CapLevelFullySupported,
-	DeleteForMe:         true,
-	Reaction:            event.CapLevelFullySupported,
-	ReactionCount:       1,
-	ReadReceipts:        true,
-	TypingNotifications: true,
-	DeleteChat:          true,
-}
-
-var smsCaps = &event.RoomFeatures{
-	ID: capID("sms"),
-	File: event.FileFeatureMap{
-		event.MsgImage: {
-			MimeTypes: imageMimes,
-			Caption:   event.CapLevelFullySupported,
-			MaxSize:   MaxFileSize,
-		},
-		event.MsgAudio: {
-			MimeTypes: audioMimes,
-			Caption:   event.CapLevelFullySupported,
-			MaxSize:   MaxFileSize,
-		},
-		event.MsgVideo: {
-			MimeTypes: videoMimes,
-			Caption:   event.CapLevelFullySupported,
-			MaxSize:   MaxFileSize,
-		},
-		event.MsgFile: {
-			MimeTypes: fileMimes,
-			Caption:   event.CapLevelFullySupported,
-			MaxSize:   MaxFileSize,
-		},
-		event.CapMsgVoice: {
-			MimeTypes: voiceMimes,
-			MaxSize:   MaxFileSize,
-		},
-		event.CapMsgGIF: {
-			MimeTypes: gifMimes,
-			Caption:   event.CapLevelFullySupported,
-			MaxSize:   MaxFileSize,
-		},
-		event.CapMsgSticker: {
-			MimeTypes: imageMimes,
-			MaxSize:   MaxFileSize,
-		},
-	},
-	DeleteForMe:   true,
-	Reaction:      event.CapLevelPartialSupport,
-	ReactionCount: 1,
-	ReadReceipts:  true,
-	DeleteChat:    true,
-}
-
+var voiceMimes map[string]event.CapabilitySupportLevel
+var rcsCaps *event.RoomFeatures
+var smsCaps *event.RoomFeatures
 var smsDMCaps, rcsDMCaps *event.RoomFeatures
+var initCapsOnce sync.Once
 
-func init() {
+func initCaps() {
+	voiceMimes = map[string]event.CapabilitySupportLevel{
+		"audio/ogg": supportedIfFFmpeg(),
+		"audio/mp4": event.CapLevelFullySupported,
+	}
+
+	rcsCaps = &event.RoomFeatures{
+		ID: capID("rcs"),
+		File: event.FileFeatureMap{
+			event.MsgImage: {
+				MimeTypes: imageMimes,
+				Caption:   event.CapLevelRejected,
+				MaxSize:   MaxFileSize,
+			},
+			event.MsgAudio: {
+				MimeTypes: audioMimes,
+				Caption:   event.CapLevelRejected,
+				MaxSize:   MaxFileSize,
+			},
+			event.MsgVideo: {
+				MimeTypes: videoMimes,
+				Caption:   event.CapLevelRejected,
+				MaxSize:   MaxFileSize,
+			},
+			event.MsgFile: {
+				MimeTypes: fileMimes,
+				Caption:   event.CapLevelRejected,
+				MaxSize:   MaxFileSize,
+			},
+			event.CapMsgVoice: {
+				MimeTypes: voiceMimes,
+				Caption:   event.CapLevelRejected,
+				MaxSize:   MaxFileSize,
+			},
+			event.CapMsgGIF: {
+				MimeTypes: gifMimes,
+				Caption:   event.CapLevelRejected,
+				MaxSize:   MaxFileSize,
+			},
+			event.CapMsgSticker: {
+				MimeTypes: imageMimes,
+				MaxSize:   MaxFileSize,
+			},
+		},
+		State: event.StateFeatureMap{
+			event.StateRoomName.Type: {Level: event.CapLevelFullySupported},
+		},
+		MemberActions: event.MemberFeatureMap{
+			event.MemberActionInvite: event.CapLevelFullySupported,
+			event.MemberActionKick:   event.CapLevelFullySupported,
+			event.MemberActionLeave:  event.CapLevelFullySupported,
+		},
+		Reply:               event.CapLevelFullySupported,
+		DeleteForMe:         true,
+		Reaction:            event.CapLevelFullySupported,
+		ReactionCount:       1,
+		ReadReceipts:        true,
+		TypingNotifications: true,
+		DeleteChat:          true,
+	}
+
+	smsCaps = &event.RoomFeatures{
+		ID: capID("sms"),
+		File: event.FileFeatureMap{
+			event.MsgImage: {
+				MimeTypes: imageMimes,
+				Caption:   event.CapLevelFullySupported,
+				MaxSize:   MaxFileSize,
+			},
+			event.MsgAudio: {
+				MimeTypes: audioMimes,
+				Caption:   event.CapLevelFullySupported,
+				MaxSize:   MaxFileSize,
+			},
+			event.MsgVideo: {
+				MimeTypes: videoMimes,
+				Caption:   event.CapLevelFullySupported,
+				MaxSize:   MaxFileSize,
+			},
+			event.MsgFile: {
+				MimeTypes: fileMimes,
+				Caption:   event.CapLevelFullySupported,
+				MaxSize:   MaxFileSize,
+			},
+			event.CapMsgVoice: {
+				MimeTypes: voiceMimes,
+				MaxSize:   MaxFileSize,
+			},
+			event.CapMsgGIF: {
+				MimeTypes: gifMimes,
+				Caption:   event.CapLevelFullySupported,
+				MaxSize:   MaxFileSize,
+			},
+			event.CapMsgSticker: {
+				MimeTypes: imageMimes,
+				MaxSize:   MaxFileSize,
+			},
+		},
+		DeleteForMe:   true,
+		Reaction:      event.CapLevelPartialSupport,
+		ReactionCount: 1,
+		ReadReceipts:  true,
+		DeleteChat:    true,
+	}
+
 	smsDMCaps = smsCaps.Clone()
 	smsDMCaps.ID += "+dm"
 	smsDMCaps.BlockUser = true

@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
+	"go.mau.fi/util/exsync"
 	"golang.org/x/exp/slices"
 	"google.golang.org/protobuf/proto"
 
@@ -28,6 +29,8 @@ var ErrPhoneNotResponding = errors.New("phone did not respond to request")
 var ErrConnectionClosed = errors.New("client disconnected before response was received")
 
 var ErrNoServerResponse = errors.New("request was sent, but the server didn't respond")
+
+var ErrResponseWasAccountChange = errors.New("phone sent an account change instead of a response")
 
 var ErrPairingPermissionDenied = errors.New("requests to the phone keep getting permission denied")
 
@@ -55,14 +58,16 @@ type SessionHandler struct {
 	ackTicker  *time.Ticker
 	ackStop    chan struct{}
 
-	sessionID string
+	sessionID         atomic.Pointer[string]
+	getUpdatesLock    exsync.ChanMutex
+	getUpdatesWaiters *exsync.Map[context.Context, context.CancelCauseFunc]
 
 	permissionDenials atomic.Int32
 }
 
 func (s *SessionHandler) ResetSessionID() {
 	if s != nil {
-		s.sessionID = uuid.NewString()
+		s.sessionID.Store(new(uuid.NewString()))
 	}
 }
 
@@ -134,6 +139,9 @@ func typedResponse[T proto.Message](resp *IncomingRPCMessage, err error) (casted
 	if err != nil {
 		retErr = err
 		return
+	} else if resp.Message.GetEncryptedData() == nil && resp.Message.GetEncryptedData2() != nil {
+		retErr = ErrResponseWasAccountChange
+		return
 	}
 	var ok bool
 	casted, ok = resp.DecryptedMessage.(T)
@@ -164,6 +172,9 @@ func (s *SessionHandler) cancelResponse(requestID string, ch chan *IncomingRPCMe
 }
 
 func (s *SessionHandler) cancelAllResponseWaiters() {
+	for _, cancel := range s.getUpdatesWaiters.Iter() {
+		cancel(ErrConnectionClosed)
+	}
 	s.responseWaitersLock.Lock()
 	defer s.responseWaitersLock.Unlock()
 	for requestID, ch := range s.responseWaiters {
@@ -294,7 +305,7 @@ func (s *SessionHandler) buildMessage(params SendMessageParams) (string, proto.M
 		return "", nil, ErrClientIsNil
 	}
 	var err error
-	sessionID := s.client.sessionHandler.sessionID
+	sessionID := s.client.CurrentSessionID()
 
 	requestID := params.RequestID
 	if requestID == "" {

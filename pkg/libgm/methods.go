@@ -167,11 +167,31 @@ func (c *Client) UpdateSettings(ctx context.Context, payload *gmproto.SettingsUp
 }
 
 func (c *Client) SetActiveSession(ctx context.Context) error {
-	c.getSessionHandler().ResetSessionID()
-	return c.getSessionHandler().sendMessageNoResponse(ctx, SendMessageParams{
+	return c.getUpdates(ctx, true)
+}
+
+func (c *Client) getUpdates(ctx context.Context, newSession bool) error {
+	handler := c.getSessionHandler()
+	if handler == nil {
+		return ErrClientIsNil
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	handler.getUpdatesWaiters.Set(ctx, cancel)
+	if handler.getUpdatesLock.Lock(ctx) {
+		defer handler.getUpdatesLock.Unlock()
+	}
+	defer handler.getUpdatesWaiters.Delete(ctx)
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	if newSession || c.CurrentSessionID() == "" {
+		handler.ResetSessionID()
+	}
+	return handler.sendMessageNoResponse(ctx, SendMessageParams{
 		Action:    gmproto.ActionType_GET_UPDATES,
 		OmitTTL:   true,
-		RequestID: c.getSessionHandler().sessionID,
+		RequestID: c.CurrentSessionID(),
 	})
 }
 
@@ -196,9 +216,13 @@ func (c *Client) ackBrowserPresence(ctx context.Context) {
 	}
 }
 
-func (c *Client) GetFullSizeImage(ctx context.Context, messageID, actionMessageID string) (*gmproto.GetFullSizeImageResponse, error) {
+func (c *Client) GetFullSizeImage(ctx context.Context, messageID, actionMessageID string) (*gmproto.Message, error) {
 	payload := &gmproto.GetFullSizeImageRequest{MessageID: messageID, ActionMessageID: actionMessageID}
 	actionType := gmproto.ActionType_GET_FULL_SIZE_IMAGE
 
-	return typedResponse[*gmproto.GetFullSizeImageResponse](c.getSessionHandler().sendUserMessage(ctx, actionType, payload))
+	response, err := typedResponse[*gmproto.GetFullSizeImageResponse](c.getSessionHandler().sendUserMessage(ctx, actionType, payload))
+	if err != nil {
+		return nil, err
+	}
+	return response.GetMessage(), nil
 }

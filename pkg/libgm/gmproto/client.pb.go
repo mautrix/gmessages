@@ -3529,6 +3529,7 @@ func (x *GetFullSizeImageRequest) GetActionMessageID() string {
 
 type GetFullSizeImageResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Message       *Message               `protobuf:"bytes,1,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3561,6 +3562,13 @@ func (x *GetFullSizeImageResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use GetFullSizeImageResponse.ProtoReflect.Descriptor instead.
 func (*GetFullSizeImageResponse) Descriptor() ([]byte, []int) {
 	return file_client_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *GetFullSizeImageResponse) GetMessage() *Message {
+	if x != nil {
+		return x.Message
+	}
+	return nil
 }
 
 type GetUpdatesRequest struct {
@@ -4201,8 +4209,9 @@ const file_client_proto_rawDesc = "" +
 	"\aenabled\x18\x03 \x01(\bR\aenabled\"a\n" +
 	"\x17GetFullSizeImageRequest\x12\x1c\n" +
 	"\tmessageID\x18\x01 \x01(\tR\tmessageID\x12(\n" +
-	"\x0factionMessageID\x18\x02 \x01(\tR\x0factionMessageID\"\x1a\n" +
-	"\x18GetFullSizeImageResponse\"1\n" +
+	"\x0factionMessageID\x18\x02 \x01(\tR\x0factionMessageID\"L\n" +
+	"\x18GetFullSizeImageResponse\x120\n" +
+	"\amessage\x18\x01 \x01(\v2\x16.conversations.MessageR\amessage\"1\n" +
 	"\x11GetUpdatesRequest\x12\x1c\n" +
 	"\ttimestamp\x18\x02 \x01(\x03R\ttimestamp*\xc2\x01\n" +
 	"\x18ConversationActionStatus\x12\x19\n" +
@@ -4383,14 +4392,15 @@ var file_client_proto_depIdxs = []int32{
 	72, // 51: client.TypingUpdateRequest.data:type_name -> client.TypingUpdateRequest.Data
 	82, // 52: client.TypingUpdateRequest.SIMPayload:type_name -> settings.SIMPayload
 	73, // 53: client.SettingsUpdateRequest.pushSettings:type_name -> client.SettingsUpdateRequest.PushSettings
-	67, // 54: client.ReceiveMessagesRequest.UnknownEmptyObject2.unknown:type_name -> client.ReceiveMessagesRequest.UnknownEmptyObject1
-	76, // 55: client.AckMessageRequest.Message.device:type_name -> authentication.Device
-	20, // 56: client.GetThumbnailResponse.Thumbnail.data:type_name -> client.ThumbnailData
-	57, // [57:57] is the sub-list for method output_type
-	57, // [57:57] is the sub-list for method input_type
-	57, // [57:57] is the sub-list for extension type_name
-	57, // [57:57] is the sub-list for extension extendee
-	0,  // [0:57] is the sub-list for field type_name
+	78, // 54: client.GetFullSizeImageResponse.message:type_name -> conversations.Message
+	67, // 55: client.ReceiveMessagesRequest.UnknownEmptyObject2.unknown:type_name -> client.ReceiveMessagesRequest.UnknownEmptyObject1
+	76, // 56: client.AckMessageRequest.Message.device:type_name -> authentication.Device
+	20, // 57: client.GetThumbnailResponse.Thumbnail.data:type_name -> client.ThumbnailData
+	58, // [58:58] is the sub-list for method output_type
+	58, // [58:58] is the sub-list for method input_type
+	58, // [58:58] is the sub-list for extension type_name
+	58, // [58:58] is the sub-list for extension extendee
+	0,  // [0:58] is the sub-list for field type_name
 }
 
 func init() { file_client_proto_init() }

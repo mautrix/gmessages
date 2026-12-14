@@ -17,6 +17,7 @@
 package connector
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -47,38 +48,45 @@ const (
 const (
 	LoginStepIDQR       = "fi.mau.gmessages.qr"
 	LoginStepIDGoogle   = "fi.mau.gmessages.google_account"
+	LoginStepIDBotGuard = "fi.mau.gmessages.botguard"
 	LoginStepIDEmoji    = "fi.mau.gmessages.emoji"
 	LoginStepIDComplete = "fi.mau.gmessages.complete"
 )
 
+const loginFieldBotGuardToken = "botguard_token"
+
 const (
-	pairingErrMsgNoDevices          = "No devices found. Make sure you've enabled account pairing in the Google Messages app on your phone."
-	pairingErrPhoneNotResponding    = "Phone not responding. Make sure your phone is connected to the internet and that account pairing is enabled in the Google Messages app. You may need to keep the app open and/or disable battery optimizations."
-	pairingErrMsgPhoneInactive      = "Google Messages on your phone hasn't connected to this Google account recently. Open Google Messages on your phone, tap your profile picture, then Device pairing, and make sure it's signed in with the same Google account. Then try again."
-	pairingErrMsgPhoneNotFound      = "Your phone isn't ready for pairing. Open Google Messages on your phone, then try again. If you switched to a different phone, remove this account and add it again."
-	pairingErrMsgIncorrectEmoji     = "Incorrect emoji chosen on phone, please try again"
-	pairingErrMsgCallerNoPermission = "Google didn't allow this account to pair with Google Messages for Web. This can happen with Google Workspace and supervised accounts, so try signing in with a personal Google account instead."
-	pairingErrMsgCancelled          = "Pairing cancelled on phone"
-	pairingErrMsgTimeout            = "Pairing timed out, please try again"
-	pairingErrMsgQRTimeout          = "Scanning QR code timed out, please try again"
-	pairingErrMsgStartUnknown       = "Failed to start login"
-	pairingErrMsgWaitUnknown        = "Failed to finish login"
-	pairingErrMsgQRRefreshUnknown   = "Failed to refresh QR code"
+	pairingErrMsgNoDevices           = "No devices found. Make sure you've enabled account pairing in the Google Messages app on your phone."
+	pairingErrPhoneNotResponding     = "Phone not responding. Make sure your phone is connected to the internet and that account pairing is enabled in the Google Messages app. You may need to keep the app open and/or disable battery optimizations."
+	pairingErrMsgPhoneInactive       = "Google Messages on your phone hasn't connected to this Google account recently. Open Google Messages on your phone, tap your profile picture, then Device pairing, and make sure it's signed in with the same Google account. Then try again."
+	pairingErrMsgPhoneNotFound       = "Your phone isn't ready for pairing. Open Google Messages on your phone, then try again. If you switched to a different phone, remove this account and add it again."
+	pairingErrMsgIncorrectEmoji      = "Incorrect emoji chosen on phone, please try again"
+	pairingErrMsgCallerNoPermission  = "Google didn't allow this account to pair with Google Messages for Web. This can happen with Google Workspace and supervised accounts, so try signing in with a personal Google account instead."
+	pairingErrMsgAttestationRequired = "Google asked for an extra security check that can't be completed here for this account right now. Opening Google Messages on your phone and trying again later has worked for some people."
+	pairingErrMsgCancelled           = "Pairing cancelled on phone"
+	pairingErrMsgTimeout             = "Pairing timed out, please try again"
+	pairingErrMsgSuperseded          = "A newer pairing request replaced this one, please try again"
+	pairingErrMsgQRTimeout           = "Scanning QR code timed out, please try again"
+	pairingErrMsgStartUnknown        = "Failed to start login"
+	pairingErrMsgWaitUnknown         = "Failed to finish login"
+	pairingErrMsgQRRefreshUnknown    = "Failed to refresh QR code"
 )
 
 var (
-	ErrPairNoDevices          = bridgev2.RespError{Err: pairingErrMsgNoDevices, ErrCode: "FI.MAU.GMESSAGES.PAIR_NO_DEVICES", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
-	ErrPairPhoneNotResponding = bridgev2.RespError{Err: pairingErrPhoneNotResponding, ErrCode: "FI.MAU.GMESSAGES.PAIR_INIT_TIMEOUT", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
-	ErrPairPhoneNotFound      = bridgev2.RespError{Err: pairingErrMsgPhoneNotFound, ErrCode: "FI.MAU.GMESSAGES.PAIR_PHONE_NOT_FOUND", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
-	ErrPairPhoneInactive      = bridgev2.RespError{Err: pairingErrMsgPhoneInactive, ErrCode: "FI.MAU.GMESSAGES.PAIR_PHONE_INACTIVE", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
-	ErrPairIncorrectEmoji     = bridgev2.RespError{Err: pairingErrMsgIncorrectEmoji, ErrCode: "FI.MAU.GMESSAGES.PAIR_INCORRECT_EMOJI", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserInput}
-	ErrPairCancelled          = bridgev2.ErrLoginCancelled.WithMessage(pairingErrMsgCancelled)
-	ErrPairTimeout            = bridgev2.ErrLoginTimedOut.WithMessage(pairingErrMsgTimeout)
-	ErrPairQRTimeout          = bridgev2.ErrLoginTimedOut.WithMessage(pairingErrMsgQRTimeout)
-	ErrPairCallerNoPermission = bridgev2.RespError{Err: pairingErrMsgCallerNoPermission, ErrCode: "FI.MAU.GMESSAGES.ACCOUNT_CANT_PAIR", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
-	ErrPairStartUnknown       = bridgev2.RespError(mautrix.MUnknown.WithMessage(pairingErrMsgStartUnknown))
-	ErrPairWaitUnknown        = bridgev2.RespError(mautrix.MUnknown.WithMessage(pairingErrMsgWaitUnknown))
-	ErrPairQRRefreshUnknown   = bridgev2.RespError(mautrix.MUnknown.WithMessage(pairingErrMsgQRRefreshUnknown))
+	ErrPairNoDevices           = bridgev2.RespError{Err: pairingErrMsgNoDevices, ErrCode: "FI.MAU.GMESSAGES.PAIR_NO_DEVICES", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
+	ErrPairPhoneNotResponding  = bridgev2.RespError{Err: pairingErrPhoneNotResponding, ErrCode: "FI.MAU.GMESSAGES.PAIR_INIT_TIMEOUT", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
+	ErrPairPhoneNotFound       = bridgev2.RespError{Err: pairingErrMsgPhoneNotFound, ErrCode: "FI.MAU.GMESSAGES.PAIR_PHONE_NOT_FOUND", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
+	ErrPairPhoneInactive       = bridgev2.RespError{Err: pairingErrMsgPhoneInactive, ErrCode: "FI.MAU.GMESSAGES.PAIR_PHONE_INACTIVE", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
+	ErrPairIncorrectEmoji      = bridgev2.RespError{Err: pairingErrMsgIncorrectEmoji, ErrCode: "FI.MAU.GMESSAGES.PAIR_INCORRECT_EMOJI", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserInput}
+	ErrPairCancelled           = bridgev2.ErrLoginCancelled.WithMessage(pairingErrMsgCancelled)
+	ErrPairTimeout             = bridgev2.ErrLoginTimedOut.WithMessage(pairingErrMsgTimeout)
+	ErrPairSuperseded          = bridgev2.ErrLoginCancelled.WithMessage(pairingErrMsgSuperseded)
+	ErrPairQRTimeout           = bridgev2.ErrLoginTimedOut.WithMessage(pairingErrMsgQRTimeout)
+	ErrPairCallerNoPermission  = bridgev2.RespError{Err: pairingErrMsgCallerNoPermission, ErrCode: "FI.MAU.GMESSAGES.ACCOUNT_CANT_PAIR", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUserAccount}
+	ErrPairAttestationRequired = bridgev2.RespError{Err: pairingErrMsgAttestationRequired, ErrCode: "FI.MAU.GMESSAGES.PAIR_ATTESTATION_REQUIRED", StatusCode: http.StatusBadRequest, LoginErrorKind: mautrix.LoginErrorKindUnsupported}
+	ErrPairStartUnknown        = bridgev2.RespError(mautrix.MUnknown.WithMessage(pairingErrMsgStartUnknown))
+	ErrPairWaitUnknown         = bridgev2.RespError(mautrix.MUnknown.WithMessage(pairingErrMsgWaitUnknown))
+	ErrPairQRRefreshUnknown    = bridgev2.RespError(mautrix.MUnknown.WithMessage(pairingErrMsgQRRefreshUnknown))
 )
 
 var LoginFlows = []bridgev2.LoginFlow{{
@@ -213,6 +221,9 @@ type GoogleLoginProcess struct {
 	Override  *bridgev2.UserLogin
 	canReauth bool
 
+	botGuardAuthData *libgm.AuthData
+	botGuardRetry    int32
+
 	bgCancel context.CancelFunc
 }
 
@@ -254,8 +265,64 @@ func init() {
 		StepID:       LoginStepIDGoogle,
 		Instructions: msgStepCookiesInstructions.Message(),
 		CookiesParams: &bridgev2.LoginCookiesParams{
-			URL:    "https://accounts.google.com/AccountChooser?continue=https://messages.google.com/web/config",
-			Fields: cookieFields,
+			URL:            "https://accounts.google.com/AccountChooser?continue=https://messages.google.com/web/config",
+			UserAgentHints: []bridgev2.UserAgentHint{bridgev2.UserAgentHintNative},
+			Fields:         cookieFields,
+		},
+	}
+}
+
+var insecureCookies = map[string]bool{
+	"APISID": true,
+	"HSID":   true,
+	"SIDCC":  true,
+	"SID":    true,
+}
+
+var jsReadableCookies = map[string]bool{
+	"__Secure-1PAPISID": true,
+	"__Secure-3PAPISID": true,
+	"APISID":            true,
+	"SAPISID":           true,
+	"SID":               true,
+	"SIDCC":             true,
+}
+
+var nonDefaultCookieDomains = map[string]string{
+	"__Secure-OSID": "messages.google.com",
+	"OSID":          "messages.google.com",
+}
+
+func botguardLoginStep(cookieMap map[string]string) *bridgev2.LoginStep {
+	initialCookies := make([]bridgev2.LoginCookie, 0, len(cookieMap))
+	for name, value := range cookieMap {
+		initialCookies = append(initialCookies, bridgev2.LoginCookie{
+			Name:     name,
+			Value:    value,
+			Domain:   cmp.Or(nonDefaultCookieDomains[name], ".google.com"),
+			Secure:   !insecureCookies[name],
+			HTTPOnly: !jsReadableCookies[name],
+		})
+	}
+	return &bridgev2.LoginStep{
+		Type:         bridgev2.LoginStepTypeCookies,
+		StepID:       LoginStepIDBotGuard,
+		Instructions: msgStepBotGuardInstructions.Message(),
+		CookiesParams: &bridgev2.LoginCookiesParams{
+			URL:            "https://messages.google.com/web/config",
+			UserAgentHints: []bridgev2.UserAgentHint{bridgev2.UserAgentHintNative},
+			InitialCookies: initialCookies,
+			Fields: []bridgev2.LoginCookieField{{
+				ID:       loginFieldBotGuardToken,
+				Required: true,
+				Sources: []bridgev2.LoginCookieFieldSource{{
+					Type: bridgev2.LoginCookieTypeSpecial,
+					Name: "fi.mau.gmessages.botguard_token",
+				}},
+			}},
+			ExtractJS:  libgm.BotGuardExtractJS,
+			Hidden:     true,
+			JSRequired: true,
 		},
 	}
 }
@@ -284,7 +351,7 @@ func (gl *GoogleLoginProcess) StartWithOverride(ctx context.Context, override *b
 	if meta != nil && meta.Session != nil && meta.Session.TachyonAuthToken != nil && meta.Session.PairingID != uuid.Nil && meta.Session.Mobile != nil {
 		gl.canReauth = true
 	} else if meta != nil && meta.Session != nil && meta.Session.HasCookies() {
-		step, err := gl.submitWithAuthData(ctx, meta.Session.CopyForRepair(), true)
+		step, err := gl.submitWithAuthData(ctx, meta.Session.CopyForRepair(), true, nil)
 		if step != nil || err != nil {
 			return step, err
 		}
@@ -317,28 +384,48 @@ func (gl *GoogleLoginProcess) doOverrideLogin(ctx context.Context, cookies map[s
 			Str("old_login", meta.Session.Mobile.GetSourceID()).
 			Str("new_login", cli.Client.Config.GetDeviceInfo().GetEmail()).
 			Msg("Reauthenticated with wrong account")
-	} else if err = cli.Client.Connect(bgCtx); err != nil {
-		zerolog.Ctx(ctx).Err(err).Msg("Failed to reconnect existing client after Google relogin")
 	} else {
-		err = gl.Override.Save(ctx)
-		if err != nil {
-			err = fmt.Errorf("failed to save cookies after relogin: %w", err)
+		cli.Disconnect()
+		if err = cli.Client.Connect(bgCtx); err != nil {
+			zerolog.Ctx(ctx).Err(err).Msg("Failed to reconnect existing client after Google relogin")
+		} else {
+			err = gl.Override.Save(ctx)
+			if err != nil {
+				err = fmt.Errorf("failed to save cookies after relogin: %w", err)
+			}
+			return &bridgev2.LoginStep{
+				Type:         bridgev2.LoginStepTypeComplete,
+				StepID:       LoginStepIDComplete,
+				Instructions: msgStepReauthInstructions.Message(),
+				CompleteParams: &bridgev2.LoginCompleteParams{
+					UserLoginID: gl.Override.ID,
+					UserLogin:   gl.Override,
+				},
+			}, err
 		}
-		return &bridgev2.LoginStep{
-			Type:         bridgev2.LoginStepTypeComplete,
-			StepID:       LoginStepIDComplete,
-			Instructions: msgStepReauthInstructions.Message(),
-			CompleteParams: &bridgev2.LoginCompleteParams{
-				UserLoginID: gl.Override.ID,
-				UserLogin:   gl.Override,
-			},
-		}, err
 	}
 	meta.Session.SetCookies(nil)
 	return nil, nil
 }
 
 func (gl *GoogleLoginProcess) SubmitCookies(ctx context.Context, cookies map[string]string) (*bridgev2.LoginStep, error) {
+	botGuardToken, err := libgm.ParseBotGuardToken(cookies[loginFieldBotGuardToken])
+	if clientErr, ok := errors.AsType[libgm.BotGuardClientError](err); ok {
+		zerolog.Ctx(ctx).Warn().Str(zerolog.ErrorFieldName, clientErr.Message).
+			Msg("Client failed to generate BotGuard token")
+		return nil, ErrPairAttestationRequired.WithInternalError(err)
+	} else if err != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to parse botguard token from login cookies")
+		return nil, bridgev2.RespError(mautrix.MInvalidParam.WithMessage("Failed to parse botguard token"))
+	}
+	if ad := gl.botGuardAuthData; ad != nil {
+		if botGuardToken == nil {
+			return nil, ErrPairAttestationRequired
+		}
+		botGuardToken.Token.IsRetry = gl.botGuardRetry
+		gl.botGuardAuthData = nil
+		return gl.submitWithAuthData(ctx, ad, false, botGuardToken)
+	}
 	if gl.canReauth && gl.Override != nil {
 		success, err := gl.doOverrideLogin(ctx, cookies)
 		if success != nil || err != nil {
@@ -347,10 +434,14 @@ func (gl *GoogleLoginProcess) SubmitCookies(ctx context.Context, cookies map[str
 	}
 	ad := libgm.NewAuthData()
 	ad.Cookies = cookies
-	return gl.submitWithAuthData(ctx, ad, false)
+	return gl.submitWithAuthData(ctx, ad, false, botGuardToken)
 }
 
-func (gl *GoogleLoginProcess) submitWithAuthData(ctx context.Context, ad *libgm.AuthData, repair bool) (*bridgev2.LoginStep, error) {
+func (gl *GoogleLoginProcess) submitWithAuthData(ctx context.Context, ad *libgm.AuthData, repair bool, botGuardToken *libgm.BotGuardToken) (*bridgev2.LoginStep, error) {
+	if botGuardToken == nil && gl.Main.Config.RequireBotGuard && !repair {
+		gl.botGuardAuthData = ad
+		return botguardLoginStep(ad.Cookies), nil
+	}
 	gl.Client = libgm.NewClient(
 		ad,
 		nil,
@@ -372,10 +463,14 @@ func (gl *GoogleLoginProcess) submitWithAuthData(ctx context.Context, ad *libgm.
 		zerolog.Ctx(ctx).Debug().Msg("No email found in config, can't re-pair with existing cookies")
 		return nil, nil
 	}
+	if botGuardToken == nil && gl.Main.Config.RequireBotGuard {
+		gl.botGuardAuthData = ad
+		return botguardLoginStep(ad.Cookies), nil
+	}
 	var emoji string
 	bgCtx, cancel := context.WithCancel(gl.Client.Logger.WithContext(gl.Main.br.BackgroundCtx))
 	gl.bgCancel = cancel
-	emoji, gl.Sess, err = gl.Client.StartGaiaPairing(ctx, bgCtx)
+	emoji, gl.Sess, err = gl.Client.StartGaiaPairing(ctx, bgCtx, botGuardToken)
 	if err != nil {
 		gl.Client.Disconnect()
 		var reqErr events.RequestError
@@ -388,6 +483,14 @@ func (gl *GoogleLoginProcess) submitWithAuthData(ctx context.Context, ad *libgm.
 			return nil, ErrPairPhoneInactive
 		case errors.Is(err, libgm.ErrPairingInitTimeout):
 			return nil, ErrPairPhoneNotResponding
+		case errors.Is(err, events.ErrAttestationRequired):
+			if botGuardToken == nil {
+				cancel()
+				gl.botGuardAuthData = ad
+				gl.botGuardRetry = 1
+				return botguardLoginStep(ad.Cookies), nil
+			}
+			return nil, ErrPairAttestationRequired
 		case errors.Is(err, events.ErrCallerNoPermission):
 			return nil, ErrPairCallerNoPermission
 		case errors.As(err, &reqErr) && reqErr.Data != nil:
@@ -425,6 +528,8 @@ func (gl *GoogleLoginProcess) Wait(ctx context.Context) (*bridgev2.LoginStep, er
 			return nil, ErrPairCancelled
 		case errors.Is(err, libgm.ErrPairingTimeout):
 			return nil, ErrPairTimeout
+		case errors.Is(err, libgm.ErrPairingSuperseded):
+			return nil, ErrPairSuperseded
 		case errors.Is(err, context.Canceled):
 			// This should only happen if the client already disconnected, so clients will probably never see this error code.
 			return nil, err

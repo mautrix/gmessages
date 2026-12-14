@@ -96,6 +96,12 @@ func wrapSendError(err error) error {
 			WithSendNotice(true)
 	case errors.Is(err, libgm.ErrClientIsNil):
 		return bridgev2.ErrNotLoggedIn
+	case errors.Is(err, libgm.ErrResponseWasAccountChange):
+		return bridgev2.WrapErrorInStatus(err).
+			WithMessage(PhoneRejectedRelinkMessage).
+			WithIsCertain(true).
+			WithStatus(event.MessageStatusFail).
+			WithSendNotice(true)
 	case isCredentialError(err):
 		return bridgev2.WrapErrorInStatus(err).
 			WithMessage("Unpaired from Google Messages, please re-link the connection").
@@ -126,6 +132,8 @@ func wrapRespError(err error) error {
 	switch {
 	case errors.Is(err, libgm.ErrPhoneNotResponding):
 		mapped = bridgev2.RespError(mautrix.MUnknown.WithMessage(PhoneNotRespondingMessage))
+	case errors.Is(err, libgm.ErrResponseWasAccountChange):
+		mapped = bridgev2.RespError(mautrix.MForbidden.WithMessage(PhoneRejectedRelinkMessage))
 	case errors.Is(err, libgm.ErrClientIsNil), isCredentialError(err):
 		mapped = bridgev2.RespError(mautrix.MForbidden.WithMessage("Unpaired from Google Messages, please re-link the connection"))
 	default:
