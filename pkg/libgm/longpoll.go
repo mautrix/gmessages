@@ -585,7 +585,8 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
 			}
 		}
 		log.Debug().Int("statusCode", resp.StatusCode).Msg("Long polling opened")
-		c.longPollingConn.Store(&resp.Body)
+		connPtr := &resp.Body
+		c.longPollingConn.Store(connPtr)
 		if loggedIn && !disconnectedAt.IsZero() && time.Since(disconnectedAt) > longPollGapCatchUp {
 			// Events the phone sent while the connection was down may not be redelivered.
 			log.Warn().
@@ -599,7 +600,7 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
 		}
 		cleanClose := c.readLongPoll(&log, resp.Body, background, cancel)
 		cancel()
-		c.longPollingConn.Store(nil)
+		c.longPollingConn.CompareAndSwap(connPtr, nil)
 		if background {
 			return cleanClose
 		}
