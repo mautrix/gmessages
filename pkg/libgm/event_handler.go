@@ -275,6 +275,11 @@ func (c *Client) HandleRPCMsg(rawMsg *gmproto.IncomingRPCMessage) {
 		c.hmacFailures.Store(0)
 	}
 
+	if msg.BugleRoute == gmproto.BugleRoute_DataEvent && c.skipCount > 0 {
+		c.skipCount--
+		msg.IsOld = true
+	}
+
 	c.sessionHandler.queueMessageAck(msg.ResponseID)
 	if c.sessionHandler.receiveResponse(msg) {
 		return
@@ -292,10 +297,6 @@ func (c *Client) HandleRPCMsg(rawMsg *gmproto.IncomingRPCMessage) {
 	case gmproto.BugleRoute_GaiaEvent:
 		c.handleGaiaPairingEvent(msg)
 	case gmproto.BugleRoute_DataEvent:
-		if c.skipCount > 0 {
-			c.skipCount--
-			msg.IsOld = true
-		}
 		if !msg.IsOld {
 			c.onPhoneActivity("data event")
 		}
