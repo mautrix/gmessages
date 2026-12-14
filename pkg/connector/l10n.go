@@ -28,6 +28,7 @@ var (
 	msgStepQRInstructions       = L.Define("login.step.qr.instructions", "Scan the QR code using the Google Messages app on your Android phone")
 	msgStepCookiesInstructions  = L.Define("login.step.cookies.instructions", "Enter a JSON object with your cookies, or a cURL command copied from browser devtools.")
 	msgStepEmojiInstructions    = L.Define("login.step.emoji.instructions", "Tap the emoji on the Google Messages app on your phone")
+	msgStepBotGuardInstructions = L.Define("login.step.botguard.instructions", "Completing Google's security check")
 	msgStepReauthInstructions   = L.Define("login.step.reauth.instructions", "Successfully re-authenticated")
 	msgStepCompleteInstructions = L.Define("login.step.complete.instructions", "Successfully logged in")
 )

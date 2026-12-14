@@ -47,7 +47,6 @@ import (
 	"golang.org/x/crypto/hkdf"
 	"google.golang.org/protobuf/proto"
 
-	"go.mau.fi/mautrix-gmessages/pkg/libgm/events"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/util"
 )
@@ -77,7 +76,6 @@ func (c *Client) baseSignInGaiaPayload() *gmproto.SignInGaiaRequest {
 	}
 }
 
-//lint:ignore U1000 -
 func (c *Client) signInGaiaInitial(ctx context.Context) (*gmproto.SignInGaiaResponse, error) {
 	payload := c.baseSignInGaiaPayload()
 	payload.UnknownInt3 = 1
@@ -86,7 +84,7 @@ func (c *Client) signInGaiaInitial(ctx context.Context) (*gmproto.SignInGaiaResp
 	)
 }
 
-func (c *Client) signInGaia(ctx context.Context) (*gmproto.SignInGaiaResponse, error) {
+func (c *Client) signInGaiaGetToken(ctx context.Context, token *BotGuardToken) (*gmproto.SignInGaiaResponse, error) {
 	pubKey, err := c.AuthData.RefreshKey.GetPublicKey()
 	if err != nil {
 		return nil, err
@@ -97,16 +95,16 @@ func (c *Client) signInGaia(ctx context.Context) (*gmproto.SignInGaiaResponse, e
 	}
 
 	payload := c.baseSignInGaiaPayload()
-	payload.Inner.SomeData = &gmproto.SignInGaiaRequest_Inner_Data{
-		SomeData: key,
+	payload.Inner.RefreshKey = &gmproto.SignInGaiaRequest_Inner_RefreshKey{
+		Key: key,
 	}
-	return typedHTTPResponse[*gmproto.SignInGaiaResponse](
-		c.makeProtobufHTTPRequestContext(ctx, util.SignInGaiaURL, payload, ContentTypePBLite, false),
-	)
-}
-
-func (c *Client) signInGaiaGetToken(ctx context.Context) (*gmproto.SignInGaiaResponse, error) {
-	resp, err := c.signInGaia(ctx)
+	payload.Inner.BotGuardToken = token.GetToken()
+	resp, err := typedHTTPResponse[*gmproto.SignInGaiaResponse](c.makeProtobufHTTPRequestFull(ctx, protobufHTTPRequest{
+		URL:         util.SignInGaiaURL,
+		Data:        payload,
+		ContentType: ContentTypePBLite,
+		Headers:     token.GetHeaders(),
+	}))
 	if err != nil {
 		return nil, err
 	}
@@ -320,39 +318,6 @@ type primaryDeviceID struct {
 	LastSeen   time.Time
 }
 
-type GaiaPairingState struct {
-	*PairingSession
-}
-
-func (c *Client) DoGaiaPairing(ctx context.Context, emojiCallback func(string)) error {
-	pairingEmoji, ps, err := c.StartGaiaPairing(ctx, ctx)
-	if err != nil {
-		return err
-	}
-	emojiCallback(pairingEmoji)
-	phoneID, err := c.FinishGaiaPairing(ctx, ps)
-	if err != nil {
-		return err
-	}
-	c.triggerEvent(&events.PairSuccessful{PhoneID: phoneID})
-
-	go func() {
-		err := c.Reconnect(context.TODO())
-		if err != nil {
-			c.Logger.Err(err).Msg("Failed to reconnect after Google pair success")
-		}
-	}()
-	return nil
-}
-
-func (c *Client) getGaiaPrimaryDevices(ctx context.Context) ([]*primaryDeviceID, error) {
-	sigResp, err := c.signInGaiaGetToken(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return gaiaPrimaryDevices(ctx, sigResp), nil
-}
-
 func gaiaPrimaryDevices(ctx context.Context, sigResp *gmproto.SignInGaiaResponse) []*primaryDeviceID {
 	// Don't log the whole object as it also contains the tachyon token
 	zerolog.Ctx(ctx).Debug().
@@ -405,7 +370,7 @@ func (c *Client) PairedPhoneRegistered(ctx context.Context) (bool, error) {
 	} else if !c.AuthData.HasCookies() || c.AuthData.DestRegID == uuid.Nil {
 		return true, nil
 	}
-	sigResp, err := c.signInGaia(ctx)
+	sigResp, err := c.signInGaiaInitial(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -426,7 +391,7 @@ func (c *Client) HasOtherGaiaPhone(ctx context.Context) (bool, error) {
 	} else if c.AuthData.DestPhoneID == 0 || !c.AuthData.HasCookies() {
 		return false, nil
 	}
-	sigResp, err := c.signInGaia(ctx)
+	sigResp, err := c.signInGaiaInitial(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -436,17 +401,18 @@ func (c *Client) HasOtherGaiaPhone(ctx context.Context) (bool, error) {
 	}), nil
 }
 
-func (c *Client) StartGaiaPairing(ctx, bgCtx context.Context) (string, *PairingSession, error) {
+func (c *Client) StartGaiaPairing(ctx, bgCtx context.Context, token *BotGuardToken) (string, *PairingSession, error) {
 	if c == nil {
 		return "", nil, ErrClientIsNil
 	}
 	if !c.AuthData.HasCookies() {
 		return "", nil, ErrNoCookies
 	}
-	primaryDevices, err := c.getGaiaPrimaryDevices(ctx)
+	sigResp, err := c.signInGaiaGetToken(ctx, token)
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to prepare gaia pairing: %w", err)
 	}
+	primaryDevices := gaiaPrimaryDevices(ctx, sigResp)
 	if len(primaryDevices) == 0 {
 		return "", nil, ErrNoDevicesFound
 	} else if len(primaryDevices) > 1 {
