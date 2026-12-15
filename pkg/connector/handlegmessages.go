@@ -694,7 +694,9 @@ func (gc *GMClient) hackyResetActive() {
 
 type ReactionSyncEvent struct {
 	*gmproto.Message
-	g *GMClient
+	g      *GMClient
+	ctx    context.Context
+	convID string
 }
 
 var _ bridgev2.RemoteReactionSync = (*ReactionSyncEvent)(nil)
@@ -703,8 +705,15 @@ func (r *ReactionSyncEvent) GetType() bridgev2.RemoteEventType {
 	return bridgev2.RemoteEventReactionSync
 }
 
+func (r *ReactionSyncEvent) conversationID() string {
+	if r.ConversationID != "" {
+		return r.ConversationID
+	}
+	return r.convID
+}
+
 func (r *ReactionSyncEvent) GetPortalKey() networkid.PortalKey {
-	return r.g.PortalKeyForConversation(context.TODO(), r.ConversationID)
+	return r.g.PortalKeyForConversation(context.TODO(), r.conversationID())
 }
 
 func (r *ReactionSyncEvent) AddLogContext(c zerolog.Context) zerolog.Context {
@@ -733,8 +742,14 @@ func (r *ReactionSyncEvent) GetReactions() *bridgev2.ReactionSyncData {
 			"org.matrix.msc2716.historical": true,
 		}
 	}
+	ctx := r.ctx
+	if ctx == nil {
+		ctx = context.TODO()
+	}
+	convID := r.conversationID()
 	addReaction := func(participantID, emoji string) {
-		userID := r.g.MakeUserID(participantID)
+		sender := r.g.makeEventSender(ctx, convID, participantID, false, false)
+		userID := sender.Sender
 		reacts, ok := data.Users[userID]
 		if !ok {
 			reacts = &bridgev2.ReactionSyncUser{
@@ -742,8 +757,13 @@ func (r *ReactionSyncEvent) GetReactions() *bridgev2.ReactionSyncData {
 			}
 			data.Users[userID] = reacts
 		}
+		if slices.ContainsFunc(reacts.Reactions, func(existing *bridgev2.BackfillReaction) bool {
+			return existing.Emoji == emoji
+		}) {
+			return
+		}
 		reacts.Reactions = append(reacts.Reactions, &bridgev2.BackfillReaction{
-			Sender:       r.g.makeEventSender(context.TODO(), r.ConversationID, participantID, false, false),
+			Sender:       sender,
 			Emoji:        emoji,
 			ExtraContent: extraData,
 		})
@@ -757,9 +777,9 @@ func (r *ReactionSyncEvent) GetReactions() *bridgev2.ReactionSyncData {
 			emoji = reaction.GetData().GetUnicode()
 		default:
 			emoji = reaction.GetData().GetType().Unicode()
-			if emoji == "" {
-				continue
-			}
+		}
+		if emoji == "" {
+			continue
 		}
 		for _, participant := range reaction.GetParticipantIDs() {
 			addReaction(participant, emoji)
