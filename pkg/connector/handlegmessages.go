@@ -1167,6 +1167,25 @@ func getTextPart(msg *gmproto.Message) (*bridgev2.ConvertedMessagePart, string) 
 	}, textHash
 }
 
+// rbmBotMessageMIME is the content type of an RCS Business Messaging rich card or
+// suggestion payload (GSMA RCC.07). The phone reports it as a media part with no
+// media ID and no data, next to a text part holding the card's text, and no later
+// update has been seen to add a downloadable copy. The card's suggested actions are
+// not anywhere in the message Google sends, so only the text can be bridged.
+const rbmBotMessageMIME = "application/vnd.gsma.botmessage.v1.0+json"
+
+// isTextOnlyRBMPart reports whether media is an RBM bot message payload with
+// nothing to download in a message whose text bridges on its own, so the part
+// should be skipped instead of waiting for an attachment that never arrives.
+func isTextOnlyRBMPart(msg *gmproto.Message, media *gmproto.MediaContent) bool {
+	if !strings.EqualFold(media.GetMimeType(), rbmBotMessageMIME) ||
+		media.GetMediaID() != "" || media.GetThumbnailMediaID() != "" {
+		return false
+	}
+	_, textHash := getTextPart(msg)
+	return textHash != ""
+}
+
 func hasLinkPreview(msg *gmproto.Message) bool {
 	preview := msg.GetLinkPreview()
 	return preview.GetURL() != "" && (preview.GetTitle() != "" || preview.GetDescription() != "")
@@ -1301,7 +1320,7 @@ func (dbm DBMessages) MessageWasEdited(new *gmproto.Message) (edited bool, chang
 			break
 		}
 		data, ok := part.Data.(*gmproto.MessageInfo_MediaContent)
-		if !ok {
+		if !ok || isTextOnlyRBMPart(new, data.MediaContent) {
 			continue
 		}
 		subDict := zerolog.Dict()
@@ -1347,7 +1366,7 @@ func (dbm DBMessages) MessageWasEdited(new *gmproto.Message) (edited bool, chang
 func (m *MessageEvent) hasInProgressMedia() bool {
 	for _, part := range m.MessageInfo {
 		media, ok := part.GetData().(*gmproto.MessageInfo_MediaContent)
-		if ok && media.MediaContent.GetMediaID() == "" && media.MediaContent.GetThumbnailMediaID() == "" {
+		if ok && !isTextOnlyRBMPart(m.Message, media.MediaContent) && media.MediaContent.GetMediaID() == "" && media.MediaContent.GetThumbnailMediaID() == "" {
 			return true
 		}
 	}
@@ -1673,7 +1692,7 @@ func (gc *GMClient) ConvertGoogleMessage(ctx context.Context, portal *bridgev2.P
 	isFirstPart := textPart == nil
 	for _, part := range m.MessageInfo {
 		data, ok := part.GetData().(*gmproto.MessageInfo_MediaContent)
-		if !ok {
+		if !ok || isTextOnlyRBMPart(m.Message, data.MediaContent) {
 			continue
 		}
 		var content event.MessageEventContent
