@@ -174,10 +174,8 @@ func typedHTTPResponse[T proto.Message](resp *http.Response, err error) (parsed 
 		successEvt.
 			Int("status_code", resp.StatusCode).
 			Str("url", resp.Request.URL.String()).
-			Str("response_body", base64.StdEncoding.EncodeToString(body)).
 			Bool("parsed_has_unknown_fields", len(parsed.ProtoReflect().GetUnknown()) > 0).
 			Type("parsed_data_type", parsed).
-			Any("parsed_data", parsed).
 			Msg("HTTP request to Google Messages succeeded")
 	}
 	return

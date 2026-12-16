@@ -65,7 +65,7 @@ func (c *Client) completePairing(data *gmproto.PairedData) {
 	if cb := c.PairCallback.Load(); cb != nil {
 		(*cb)(data)
 	} else {
-		c.triggerEvent(&events.PairSuccessful{PhoneID: data.GetMobile().GetSourceID(), QRData: data})
+		c.triggerEvent(&events.PairSuccessful{PhoneID: data.GetMobile().GetSourceID()})
 
 		go func() {
 			// Sleep for a bit to let the phone save the pair data. If we reconnect too quickly,
@@ -174,7 +174,7 @@ func (c *Client) Unpair(ctx context.Context) (err error) {
 	}
 	if c.AuthData.IsGoogleAccount() && c.AuthData.PairingID == uuid.Nil {
 		return nil
-	} else if c.AuthData.HasCookies() {
+	} else if c.AuthData.IsGoogleAccount() && c.AuthData.HasCookies() {
 		err = c.UnpairGaia(ctx)
 	} else {
 		_, err = c.UnpairBugle()
