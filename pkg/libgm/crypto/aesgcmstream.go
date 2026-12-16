@@ -40,6 +40,24 @@ func (s *AESGCMDecryptStream) initStream() error {
 	return nil
 }
 
+// DecryptedSize returns the plaintext size for an encrypted input of the given size.
+// It reads the stream header, so it must be called before reading any data.
+func (s *AESGCMDecryptStream) DecryptedSize(encryptedSize int64) (int64, error) {
+	if s.unread != nil || s.chunkIndex > 0 {
+		return 0, fmt.Errorf("stream already started")
+	} else if err := s.initStream(); err != nil {
+		return 0, err
+	}
+	rawChunkSize := int64(len(s.buf) - 1)
+	dataSize := encryptedSize - 2
+	chunkCount := (dataSize + rawChunkSize - 1) / rawChunkSize
+	size := dataSize - chunkCount*int64(s.crypto.gcm.NonceSize()+s.crypto.gcm.Overhead())
+	if size < 0 {
+		return 0, fmt.Errorf("encrypted size %d is too small", encryptedSize)
+	}
+	return size, nil
+}
+
 func (s *AESGCMDecryptStream) readChunk() ([]byte, error) {
 	err := s.initStream()
 	if err != nil {

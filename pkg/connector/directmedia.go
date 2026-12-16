@@ -184,7 +184,7 @@ func (gc *GMConnector) Download(ctx context.Context, mediaID networkid.MediaID, 
 	} else if !meta.matchesMediaHash(mediaHash) {
 		return nil, mautrix.MNotFound.WithMessage("Version mismatch, media was likely replaced")
 	}
-	data, err := cli.DownloadMedia(ctx, meta.MediaID, meta.MediaKey)
+	data, size, err := cli.DownloadMedia(ctx, meta.MediaID, meta.MediaKey)
 	var httpErr events.HTTPError
 	if errors.As(err, &httpErr) && (httpErr.Resp.StatusCode == http.StatusNotFound || httpErr.Resp.StatusCode == http.StatusGone) {
 		if !client.PhoneResponding {
@@ -194,7 +194,7 @@ func (gc *GMConnector) Download(ctx context.Context, mediaID networkid.MediaID, 
 		if refreshErr != nil {
 			return nil, refreshErr
 		}
-		data, err = cli.DownloadMedia(ctx, media.MediaID, media.DecryptionKey)
+		data, size, err = cli.DownloadMedia(ctx, media.MediaID, media.DecryptionKey)
 	}
 	if errors.As(err, &httpErr) {
 		switch httpErr.Resp.StatusCode {
@@ -210,7 +210,7 @@ func (gc *GMConnector) Download(ctx context.Context, mediaID networkid.MediaID, 
 	} else if err != nil {
 		return nil, err
 	}
-	return &mediaproxy.GetMediaResponseData{Reader: abortOnMediaReadError{data}, ContentType: meta.MediaMIME}, nil
+	return &mediaproxy.GetMediaResponseData{Reader: abortOnMediaReadError{data}, ContentType: meta.MediaMIME, ContentLength: max(size, 0)}, nil
 }
 
 func (gc *GMClient) refreshDirectMedia(ctx context.Context, cli *libgm.Client, key fullMediaRequestKey, knownIDs []string) (*gmproto.MediaContent, error) {
