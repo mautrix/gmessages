@@ -265,9 +265,8 @@ func init() {
 		StepID:       LoginStepIDGoogle,
 		Instructions: msgStepCookiesInstructions.Message(),
 		CookiesParams: &bridgev2.LoginCookiesParams{
-			URL:            "https://accounts.google.com/AccountChooser?continue=https://messages.google.com/web/config",
-			UserAgentHints: []bridgev2.UserAgentHint{bridgev2.UserAgentHintNative},
-			Fields:         cookieFields,
+			URL:    "https://accounts.google.com/AccountChooser?continue=https://messages.google.com/web/config",
+			Fields: cookieFields,
 		},
 	}
 }
