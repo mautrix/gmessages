@@ -233,7 +233,9 @@ var (
 	_ bridgev2.LoginProcessWithOverride   = (*GoogleLoginProcess)(nil)
 )
 
-func cookiesLoginStep() *bridgev2.LoginStep {
+var loginStepCookies *bridgev2.LoginStep
+
+func init() {
 	cookies := map[string]string{
 		"OSID":             "messages.google.com",
 		"SID":              ".google.com",
@@ -258,7 +260,7 @@ func cookiesLoginStep() *bridgev2.LoginStep {
 		}
 		i++
 	}
-	return &bridgev2.LoginStep{
+	loginStepCookies = &bridgev2.LoginStep{
 		Type:         bridgev2.LoginStepTypeCookies,
 		StepID:       LoginStepIDGoogle,
 		Instructions: msgStepCookiesInstructions.Message(),
@@ -339,7 +341,7 @@ func (gl *GoogleLoginProcess) Cancel() {
 }
 
 func (gl *GoogleLoginProcess) Start(ctx context.Context) (*bridgev2.LoginStep, error) {
-	return cookiesLoginStep(), nil
+	return loginStepCookies, nil
 }
 
 func (gl *GoogleLoginProcess) StartWithOverride(ctx context.Context, override *bridgev2.UserLogin) (*bridgev2.LoginStep, error) {
@@ -354,7 +356,7 @@ func (gl *GoogleLoginProcess) StartWithOverride(ctx context.Context, override *b
 			return step, err
 		}
 	}
-	return cookiesLoginStep(), nil
+	return loginStepCookies, nil
 }
 
 func (gl *GoogleLoginProcess) doOverrideLogin(ctx context.Context, cookies map[string]string) (*bridgev2.LoginStep, error) {
