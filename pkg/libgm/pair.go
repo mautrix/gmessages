@@ -174,7 +174,7 @@ func (c *Client) Unpair(ctx context.Context) (err error) {
 	}
 	if c.AuthData.IsGoogleAccount() && c.AuthData.PairingID == uuid.Nil {
 		return nil
-	} else if c.AuthData.HasCookies() {
+	} else if c.AuthData.IsGoogleAccount() && c.AuthData.HasCookies() {
 		err = c.UnpairGaia(ctx)
 	} else {
 		_, err = c.UnpairBugle()
