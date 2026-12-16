@@ -17,10 +17,17 @@
 package libgm
 
 import (
+	"context"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
 
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
 )
@@ -77,6 +84,44 @@ func ParseBotGuardToken(raw string) (*BotGuardToken, error) {
 			"Sec-Ch-Ua-Platform": result.SecCHUAPlatform,
 		},
 	}, nil
+}
+
+// BotGuardMinter creates a BotGuard snapshot over already-hashed bindings.
+// freshVM asks for a new VM, which Messages for Web does when retrying after error 49.
+// The returned headers are sent with the request so it matches the browser that minted the snapshot.
+type BotGuardMinter func(ctx context.Context, bindings map[string]string, freshVM bool) (snapshot string, headers map[string]string, err error)
+
+const botGuardMintTimeout = 15 * time.Second
+
+func botGuardHash(value, salt string) string {
+	hash := sha256.Sum256([]byte(value + salt))
+	return hex.EncodeToString(hash[:])
+}
+
+func (c *Client) mintBotGuardToken(ctx context.Context, values map[string]string, isRetry bool) (*BotGuardToken, error) {
+	salt := strings.ToUpper(uuid.NewString())
+	bindings := make(map[string]string, len(values)+1)
+	for key, value := range values {
+		bindings[key] = botGuardHash(value, salt)
+	}
+	bindings["salt"] = botGuardHash("", salt)
+	ctx, cancel := context.WithTimeout(ctx, botGuardMintTimeout)
+	defer cancel()
+	snapshot, headers, err := c.BotGuardMinter(ctx, bindings, isRetry)
+	if err != nil {
+		return nil, err
+	} else if snapshot == "" {
+		return nil, errors.New("minter returned an empty snapshot")
+	}
+	token := &gmproto.BotGuardToken{
+		Snapshot:    snapshot,
+		Salt:        []byte(salt),
+		UnknownInt3: 1,
+	}
+	if isRetry {
+		token.IsRetry = 1
+	}
+	return &BotGuardToken{Token: token, Headers: headers}, nil
 }
 
 func (bgt *BotGuardToken) GetHeaders() map[string]string {

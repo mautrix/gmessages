@@ -177,6 +177,7 @@ type Client struct {
 
 	GaiaHackyDeviceSwitcher int
 	BrowserDetails          *gmproto.BrowserDetails
+	BotGuardMinter          BotGuardMinter
 
 	PairCallback atomic.Pointer[func(data *gmproto.PairedData)]
 
@@ -541,6 +542,27 @@ func (c *Client) refreshAuthToken(pushKeyOverride *PushKeys) error {
 	if c.AuthData.Browser == nil || (time.Until(c.AuthData.TachyonExpiry) > RefreshTachyonBuffer && pushKeyOverride == nil) {
 		return nil
 	}
+	err := c.registerRefresh(pushKeyOverride, false)
+	if errors.Is(err, events.ErrAttestationRequired) && c.botGuardEnabled() {
+		c.Logger.Warn().Msg("Google asked for BotGuard when refreshing auth token, retrying with a fresh token")
+		retryErr := c.registerRefresh(pushKeyOverride, true)
+		if errors.Is(retryErr, errBotGuardRetryTokenUnavailable) {
+			c.Logger.Err(retryErr).Msg("Failed to mint BotGuard token for refresh retry")
+			return err
+		}
+		return retryErr
+	}
+	return err
+}
+
+var errBotGuardRetryTokenUnavailable = errors.New("BotGuard token unavailable on retry")
+
+func (c *Client) botGuardEnabled() bool {
+	return c.BotGuardMinter != nil && c.AuthData.IsGoogleAccount()
+}
+
+func (c *Client) registerRefresh(pushKeyOverride *PushKeys, isRetry bool) error {
+	ctx := c.Logger.WithContext(context.TODO())
 	jwk := c.AuthData.RefreshKey
 	requestID := uuid.NewString()
 	timestamp := time.Now().UnixMilli() * 1000
@@ -593,10 +615,29 @@ func (c *Client) refreshAuthToken(pushKeyOverride *PushKeys) error {
 		},
 		MessageType: 2, // hmm
 	}
+	var botGuardToken *BotGuardToken
+	if c.botGuardEnabled() {
+		deviceID := c.gaiaDeviceID()
+		payload.Parameters.DeviceID = &gmproto.SignInGaiaRequest_Inner_DeviceID{
+			UnknownInt1: 3,
+			DeviceID:    deviceID,
+		}
+		botGuardToken, err = c.mintBotGuardToken(ctx, map[string]string{"deviceId": deviceID}, isRetry)
+		if err != nil && isRetry {
+			return fmt.Errorf("%w: %w", errBotGuardRetryTokenUnavailable, err)
+		} else if err != nil {
+			// Messages for Web also sends the refresh without a token if minting fails
+			c.Logger.Warn().Err(err).Msg("Failed to mint BotGuard token for refresh, sending without it")
+		}
+		payload.Parameters.BotGuardToken = botGuardToken.GetToken()
+	}
 
-	resp, err := typedHTTPResponse[*gmproto.RegisterRefreshResponse](
-		c.makeProtobufHTTPRequest(util.RegisterRefreshURL, payload, ContentTypePBLite),
-	)
+	resp, err := typedHTTPResponse[*gmproto.RegisterRefreshResponse](c.makeProtobufHTTPRequestFull(ctx, protobufHTTPRequest{
+		URL:         util.RegisterRefreshURL,
+		Data:        payload,
+		ContentType: ContentTypePBLite,
+		Headers:     botGuardToken.GetHeaders(),
+	}))
 	if err != nil {
 		return err
 	}
