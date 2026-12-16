@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"runtime/debug"
 	"slices"
 	"time"
@@ -37,6 +38,132 @@ import (
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
 )
 
+const (
+	reconnectSyncCount = 25
+	chatListPageSize   = 25
+	// chatListSyncPageDelay spaces out the chats synced once per login, so room creation and
+	// backfill requests for large inboxes don't all hit the phone at once.
+	chatListSyncPageDelay = 30 * time.Second
+)
+
+type listConversationsFunc func(context.Context, *gmproto.ListConversationsRequest) (*gmproto.ListConversationsResponse, error)
+
+type folderSyncLimit struct {
+	Folder gmproto.ListConversationsRequest_Folder
+	Limit  int
+}
+
+func (c *Config) syncFolderLimits() []folderSyncLimit {
+	return []folderSyncLimit{
+		{Folder: gmproto.ListConversationsRequest_INBOX, Limit: c.InitialChatSyncCount},
+		{Folder: gmproto.ListConversationsRequest_ARCHIVE, Limit: c.InitialArchiveSyncCount},
+	}
+}
+
+func recentSyncLimit(limit int) int {
+	if limit < 0 || limit > reconnectSyncCount {
+		return reconnectSyncCount
+	}
+	return limit
+}
+
+func (c *Config) recentSyncFolders() []folderSyncLimit {
+	var folders []folderSyncLimit
+	for _, folder := range c.syncFolderLimits() {
+		if limit := recentSyncLimit(folder.Limit); limit > 0 {
+			folders = append(folders, folderSyncLimit{Folder: folder.Folder, Limit: limit})
+		}
+	}
+	return folders
+}
+
+// The inbox is always listed, even with a count of 0, since that's where sent-to chats are.
+func (c *Config) pendingSendSyncFolders(minCount int) []folderSyncLimit {
+	folders := []folderSyncLimit{{
+		Folder: gmproto.ListConversationsRequest_INBOX,
+		Limit:  max(minCount, recentSyncLimit(c.InitialChatSyncCount)),
+	}}
+	if limit := recentSyncLimit(c.InitialArchiveSyncCount); limit > 0 {
+		folders = append(folders, folderSyncLimit{Folder: gmproto.ListConversationsRequest_ARCHIVE, Limit: max(minCount, limit)})
+	}
+	return folders
+}
+
+// initialSyncFolders returns the folders to page through once per login. Folders that are
+// disabled or already fully covered by the per-connection sync are skipped.
+func (c *Config) initialSyncFolders() []folderSyncLimit {
+	var folders []folderSyncLimit
+	for _, folder := range c.syncFolderLimits() {
+		if folder.Limit < 0 || folder.Limit > reconnectSyncCount {
+			folders = append(folders, folder)
+		}
+	}
+	return folders
+}
+
+func listRecentConversations(ctx context.Context, list listConversationsFunc, folders []folderSyncLimit) ([]*gmproto.Conversation, error) {
+	var convs []*gmproto.Conversation
+	for _, folder := range folders {
+		resp, err := list(ctx, &gmproto.ListConversationsRequest{
+			Count:  int64(folder.Limit),
+			Folder: folder.Folder,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to list %s conversations: %w", folder.Folder, err)
+		}
+		convs = append(convs, resp.GetConversations()...)
+	}
+	return convs, nil
+}
+
+// listConversationPages lists up to limit conversations in the folder by following the
+// response cursor, waiting pageDelay before fetching each page after the first. A negative
+// limit lists the whole folder.
+func listConversationPages(ctx context.Context, list listConversationsFunc, folder gmproto.ListConversationsRequest_Folder, limit int, pageDelay time.Duration) iter.Seq2[[]*gmproto.Conversation, error] {
+	return func(yield func([]*gmproto.Conversation, error) bool) {
+		var cursor *gmproto.Cursor
+		var listed int
+		for limit < 0 || listed < limit {
+			if listed > 0 && pageDelay > 0 {
+				select {
+				case <-time.After(pageDelay):
+				case <-ctx.Done():
+					yield(nil, ctx.Err())
+					return
+				}
+			}
+			count := chatListPageSize
+			if limit >= 0 {
+				count = min(count, limit-listed)
+			}
+			resp, err := list(ctx, &gmproto.ListConversationsRequest{
+				Count:  int64(count),
+				Folder: folder,
+				Cursor: cursor,
+			})
+			if err != nil {
+				yield(nil, fmt.Errorf("failed to list %s conversations: %w", folder, err))
+				return
+			}
+			page := resp.GetConversations()
+			if limit >= 0 && listed+len(page) > limit {
+				page = page[:limit-listed]
+			}
+			listed += len(page)
+			next := resp.GetCursor()
+			zerolog.Ctx(ctx).Debug().
+				Stringer("folder", folder).
+				Int("page_count", len(page)).
+				Bool("has_next_page", next != nil).
+				Msg("Listed chat list page")
+			if !yield(page, nil) || len(page) == 0 || next == nil || proto.Equal(next, cursor) {
+				return
+			}
+			cursor = next
+		}
+	}
+}
+
 func (gc *GMClient) SyncConversations(ctx context.Context, lastDataReceived time.Time, minimalSync bool) (foundGap bool, err error) {
 	defer func() {
 		if v := recover(); v != nil {
@@ -50,19 +177,16 @@ func (gc *GMClient) SyncConversations(ctx context.Context, lastDataReceived time
 	defer gc.syncingConversations.Store(false)
 	log := zerolog.Ctx(ctx)
 	log.Info().Msg("Fetching conversation list")
-	resp, err := gc.Client.ListConversations(ctx, &gmproto.ListConversationsRequest{
-		Count:  int64(gc.Main.Config.InitialChatSyncCount),
-		Folder: gmproto.ListConversationsRequest_INBOX,
-	})
+	convs, err := listRecentConversations(ctx, gc.Client.ListConversations, gc.Main.Config.recentSyncFolders())
 	if err != nil {
 		log.Err(err).Msg("Failed to get conversation list")
 		return false, err
 	}
 	gc.lastConversationList.Store(time.Now().UnixMilli())
-	log.Info().Int("count", len(resp.GetConversations())).Msg("Syncing conversations")
+	log.Info().Int("count", len(convs)).Msg("Syncing conversations")
 	var newestMessageTS time.Time
 	if !lastDataReceived.IsZero() {
-		for _, conv := range resp.GetConversations() {
+		for _, conv := range convs {
 			lastMessageTS := time.UnixMicro(conv.GetLastMessageTimestamp())
 			if lastMessageTS.After(newestMessageTS) {
 				newestMessageTS = lastMessageTS
@@ -85,15 +209,70 @@ func (gc *GMClient) SyncConversations(ctx context.Context, lastDataReceived time
 		gc.lastDataReceived = newestMessageTS
 	}
 	if minimalSync {
-		gc.syncReadState(ctx, resp.GetConversations())
+		gc.syncReadState(ctx, convs)
 		log.Debug().Msg("Minimal sync with no recent messages, not syncing conversations")
 		return
 	}
-	for _, conv := range resp.GetConversations() {
+	for _, conv := range convs {
 		gc.chatInfoCache.GetOrSet(conv.ConversationID, conv)
 		gc.syncConversation(ctx, conv, "sync")
 	}
+	if !gc.Meta.IsChatListSynced() {
+		go gc.syncChatList(ctx)
+	}
 	return
+}
+
+func (gc *GMClient) syncChatList(ctx context.Context) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if !gc.stopChatListSync.CompareAndSwap(nil, &cancel) {
+		return
+	}
+	defer gc.stopChatListSync.CompareAndSwap(&cancel, nil)
+	if !gc.ready {
+		return
+	}
+	log := gc.UserLogin.Log.With().Str("action", "sync chat list").Logger()
+	ctx = log.WithContext(ctx)
+	defer func() {
+		if v := recover(); v != nil {
+			log.Err(exerrors.RecoverToError(v)).
+				Bytes(zerolog.ErrorStackFieldName, debug.Stack()).
+				Msg("Chat list sync panicked")
+		}
+	}()
+	var chatCount int
+	for _, folder := range gc.Main.Config.initialSyncFolders() {
+		if chatCount > 0 {
+			select {
+			case <-time.After(chatListSyncPageDelay):
+			case <-ctx.Done():
+				return
+			}
+		}
+		log.Info().Stringer("folder", folder.Folder).Int("limit", folder.Limit).Msg("Syncing chat list folder")
+		for page, err := range listConversationPages(ctx, gc.Client.ListConversations, folder.Folder, folder.Limit, chatListSyncPageDelay) {
+			if err != nil {
+				if ctx.Err() == nil {
+					log.Err(err).Stringer("folder", folder.Folder).Int("chat_count", chatCount).Msg("Failed to sync chat list")
+				}
+				return
+			}
+			for _, conv := range page {
+				gc.chatInfoCache.GetOrSet(conv.ConversationID, conv)
+				gc.syncConversation(ctx, conv, "sync")
+			}
+			chatCount += len(page)
+		}
+	}
+	if !gc.Meta.MarkChatListSynced(ctx) {
+		return
+	}
+	if err := gc.UserLogin.Save(ctx); err != nil {
+		log.Err(err).Msg("Failed to save user login after initial chat list sync")
+	}
+	log.Info().Int("chat_count", chatCount).Msg("Initial chat list sync complete")
 }
 
 func (gc *GMClient) resyncAfterDataResume(ctx context.Context, lastDataReceived time.Time) {
@@ -180,21 +359,18 @@ func (gc *GMClient) resyncChatsWithPendingSends(ctx context.Context) {
 	}
 	log := gc.UserLogin.Log.With().Str("action", "resync chats with pending sends").Logger()
 	ctx = log.WithContext(ctx)
-	count := max(len(convIDs)+pendingSendResyncExtraChats, gc.Main.Config.InitialChatSyncCount)
+	folders := gc.Main.Config.pendingSendSyncFolders(len(convIDs) + pendingSendResyncExtraChats)
 	log.Debug().
 		Int("pending_chat_count", len(convIDs)).
-		Int("list_count", count).
+		Int("list_count", folders[0].Limit).
 		Msg("Push throttling ended with sends still waiting for an echo, resyncing affected chats")
-	resp, err := cli.ListConversations(ctx, &gmproto.ListConversationsRequest{
-		Count:  int64(count),
-		Folder: gmproto.ListConversationsRequest_INBOX,
-	})
+	convs, err := listRecentConversations(ctx, cli.ListConversations, folders)
 	if err != nil {
 		log.Err(err).Msg("Failed to list conversations to resync pending sends")
 		return
 	}
 	var resynced int
-	for _, conv := range resp.GetConversations() {
+	for _, conv := range convs {
 		if _, ok := convIDs[conv.GetConversationID()]; !ok {
 			continue
 		}
@@ -779,10 +955,10 @@ func (evt *GMChatResync) ShouldCreatePortal() bool {
 		return false
 	}
 	switch evt.Conv.GetStatus() {
-	case gmproto.ConversationStatus_ACTIVE, gmproto.ConversationStatus_ARCHIVED:
+	case gmproto.ConversationStatus_ACTIVE, gmproto.ConversationStatus_ARCHIVED, gmproto.ConversationStatus_KEEP_ARCHIVED:
 		// continue to other checks
 	default:
-		// Don't create portal for keep_archived/spam/blocked/deleted
+		// Don't create portal for spam/blocked/deleted
 		return false
 	}
 	return true
