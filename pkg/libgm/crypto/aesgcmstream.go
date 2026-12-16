@@ -34,6 +34,8 @@ func (s *AESGCMDecryptStream) initStream() error {
 	rawChunkSize := 1 << header[1]
 	if rawChunkSize > maxRawChunkSize {
 		return fmt.Errorf("chunk size too large (%d > %d)", rawChunkSize, maxRawChunkSize)
+	} else if rawChunkSize <= s.crypto.gcm.NonceSize()+s.crypto.gcm.Overhead() {
+		return fmt.Errorf("chunk size too small (%d)", rawChunkSize)
 	}
 	s.buf = make([]byte, rawChunkSize+1)
 	s.buf[len(s.buf)-1] = header[2]

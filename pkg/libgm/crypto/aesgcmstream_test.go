@@ -30,3 +30,13 @@ func TestDecryptedSize(t *testing.T) {
 		assert.Equal(t, data, decrypted, "size %d", size)
 	}
 }
+
+func TestDecryptedSizeInvalidChunkSize(t *testing.T) {
+	helper, err := NewAESGCMHelper(make([]byte, 32))
+	require.NoError(t, err)
+	for _, shift := range []byte{0, 4, 23, 64, 255} {
+		stream := helper.DecryptStream(io.NopCloser(bytes.NewReader([]byte{0, shift, 0, 0})))
+		_, err = stream.DecryptedSize(100)
+		assert.Error(t, err, "shift %d", shift)
+	}
+}
