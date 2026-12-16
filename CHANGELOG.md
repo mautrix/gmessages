@@ -1,3 +1,16 @@
+# v26.12
+
+* Added better error messages for various disconnections and message send errors.
+* Added bridging for link previews from Google Messages.
+* Added support for leaving, kicking and inviting users from Matrix in RCS
+  groups.
+* Added support for importing sticker packs to Matrix.
+* Added support for direct media.
+* Added mark unread bridging.
+* Changed login IDs again to hopefully be stable even when switching Google
+  Messages back and forth between two devices.
+* Fixed unnecessary portals being created from placeholder conversations.
+
 # v26.11
 
 * Added support for bridging location messages to Matrix.
