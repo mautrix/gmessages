@@ -263,13 +263,13 @@ func (c *Client) buildStartUploadPayload() (string, error) {
 	return protoDataEncoded, nil
 }
 
-func (c *Client) DownloadMedia(ctx context.Context, mediaID string, key []byte) (io.ReadCloser, error) {
+func (c *Client) DownloadMedia(ctx context.Context, mediaID string, key []byte) (io.ReadCloser, int64, error) {
 	if c == nil {
-		return nil, ErrClientIsNil
+		return nil, -1, ErrClientIsNil
 	}
 	cryptor, err := crypto.NewAESGCMHelper(key)
 	if err != nil {
-		return nil, err
+		return nil, -1, err
 	}
 	downloadMetadata := &gmproto.DownloadAttachmentRequest{
 		Info: &gmproto.AttachmentInfo{
@@ -285,23 +285,32 @@ func (c *Client) DownloadMedia(ctx context.Context, mediaID string, key []byte) 
 	}
 	downloadMetadataBytes, err := proto.Marshal(downloadMetadata)
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshal download request: %w", err)
+		return nil, -1, fmt.Errorf("failed to marshal download request: %w", err)
 	}
 	downloadMetadataEncoded := base64.StdEncoding.EncodeToString(downloadMetadataBytes)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, util.UploadMediaURL, nil)
 	if err != nil {
-		return nil, fmt.Errorf("failed to prepare request: %w", err)
+		return nil, -1, fmt.Errorf("failed to prepare request: %w", err)
 	}
 	util.BuildUploadHeaders(req, downloadMetadataEncoded)
 	res, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("failed to send request: %w", err)
+		return nil, -1, fmt.Errorf("failed to send request: %w", err)
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		_ = res.Body.Close()
-		return nil, events.HTTPError{Action: "downloading media", Resp: res}
+		return nil, -1, events.HTTPError{Action: "downloading media", Resp: res}
 	}
-	return cryptor.DecryptStream(res.Body), nil
+	stream := cryptor.DecryptStream(res.Body)
+	size := int64(-1)
+	if res.ContentLength > 0 {
+		size, err = stream.DecryptedSize(res.ContentLength)
+		if err != nil {
+			_ = res.Body.Close()
+			return nil, -1, fmt.Errorf("failed to read media header: %w", err)
+		}
+	}
+	return stream, size, nil
 }
 
 func (c *Client) DownloadAvatar(ctx context.Context, url string) ([]byte, error) {
