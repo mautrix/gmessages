@@ -52,10 +52,20 @@ func (gc *GMConnector) FillPortalBridgeInfo(portal *bridgev2.Portal, content *ev
 	}
 }
 
+type chatInfoError struct {
+	err error
+	at  time.Time
+}
+
+const chatInfoErrorMaxAge = 30 * time.Second
+
 func (gc *GMClient) GetChatInfo(ctx context.Context, portal *bridgev2.Portal) (*bridgev2.ChatInfo, error) {
 	conversationID, err := gc.conversationIDForPortal(ctx, portal)
 	if err != nil {
 		return nil, err
+	}
+	if prevErr, ok := gc.chatInfoErrors.Pop(conversationID); ok && time.Since(prevErr.at) < chatInfoErrorMaxAge {
+		return nil, prevErr.err
 	}
 	zerolog.Ctx(ctx).Info().Str("conversation_id", conversationID).Msg("Manually fetching chat info")
 	conv, err := gc.Client.GetConversation(ctx, conversationID)

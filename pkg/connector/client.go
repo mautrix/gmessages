@@ -93,6 +93,7 @@ type GMClient struct {
 
 	chatInfoCache        *exsync.Map[string, *gmproto.Conversation]
 	chatInfoFetchFailed  *exsync.Map[string, time.Time]
+	chatInfoErrors       *exsync.Map[string, chatInfoError]
 	conversationMeta     map[string]*conversationMeta
 	conversationMetaLock sync.Mutex
 
@@ -140,6 +141,7 @@ func (gc *GMConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 		conversationMeta:    make(map[string]*conversationMeta),
 		chatInfoCache:       exsync.NewMap[string, *gmproto.Conversation](),
 		chatInfoFetchFailed: exsync.NewMap[string, time.Time](),
+		chatInfoErrors:      exsync.NewMap[string, chatInfoError](),
 		pendingSends:        make(map[networkid.TransactionID]pendingSend),
 		dmsByPhone:          make(map[string]*gmdb.DirectConversation),
 		dmsByConv:           make(map[networkid.PortalID]*gmdb.DirectConversation),
