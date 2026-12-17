@@ -204,7 +204,7 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 			gc.trackQueuedMessage(evt.GetConversationID(), evt.GetMessageID(), evt.GetTimestamp())
 			if !gc.runInMessageOrder(func() {
 				gc.deduplicateDMBeforePortalCreation(ctx, evt)
-				gc.Main.br.QueueRemoteEvent(gc.UserLogin, &MessageEvent{
+				gc.queueRemoteEvent(ctx, &MessageEvent{
 					WrappedMessage: evt,
 					g:              gc,
 				})
@@ -237,7 +237,7 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 				Msg("Didn't find participant ID for typing notification")
 			return
 		}
-		gc.Main.br.QueueRemoteEvent(gc.UserLogin, &simplevent.Typing{
+		gc.queueRemoteEvent(ctx, &simplevent.Typing{
 			EventMeta: simplevent.EventMeta{
 				Type: bridgev2.RemoteEventTyping,
 				LogContext: func(c zerolog.Context) zerolog.Context {
