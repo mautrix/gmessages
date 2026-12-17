@@ -377,7 +377,7 @@ func (gc *GMClient) resyncChatsWithPendingSends(ctx context.Context) {
 		}
 		delete(convIDs, conv.GetConversationID())
 		gc.chatInfoCache.Set(conv.GetConversationID(), conv)
-		gc.queueRemoteEvent(ctx, &GMChatResync{
+		gc.queueRemoteEvent(ctx, conv, &GMChatResync{
 			g:             gc,
 			Conv:          conv,
 			AllowBackfill: true,
@@ -595,7 +595,7 @@ func (gc *GMClient) queueMarkUnread(ctx context.Context, v *gmproto.Conversation
 	if ts == 0 {
 		return
 	}
-	gc.queueRemoteEvent(ctx, &GMMarkUnread{
+	gc.queueRemoteEvent(ctx, v, &GMMarkUnread{
 		MarkUnread: simplevent.MarkUnread{
 			EventMeta: simplevent.EventMeta{
 				Type:      bridgev2.RemoteEventMarkUnread,
@@ -632,7 +632,7 @@ func (gc *GMClient) syncReadState(ctx context.Context, convs []*gmproto.Conversa
 			continue
 		}
 		meta, _ := gc.syncConversationMeta(conv)
-		gc.queueRemoteEvent(ctx, gc.makeReadReceipt(conv, meta))
+		gc.queueRemoteEvent(ctx, conv, gc.makeReadReceipt(conv, meta))
 		markedRead++
 	}
 	if markedRead > 0 {
@@ -710,7 +710,7 @@ func (gc *GMClient) syncConversationBackground(ctx context.Context, v *gmproto.C
 		meta:          meta,
 		gen:           gen,
 	}
-	gc.queueRemoteEvent(ctx, evt)
+	gc.queueRemoteEvent(ctx, v, evt)
 	switch v.Status {
 	case gmproto.ConversationStatus_SPAM_FOLDER, gmproto.ConversationStatus_DELETED, gmproto.ConversationStatus_TRASH_FOLDER:
 		// Don't send read/backfill events if the chat is being deleted
@@ -747,13 +747,13 @@ func (gc *GMClient) syncConversationBackground(ctx context.Context, v *gmproto.C
 					Msg("Backfill was cancelled by a newer backfill")
 				return
 			}
-			gc.queueRemoteEvent(backfillCtx, backfillEvt)
+			gc.queueRemoteEvent(backfillCtx, v, backfillEvt)
 			if markReadEvt != nil {
-				gc.queueRemoteEvent(backfillCtx, markReadEvt)
+				gc.queueRemoteEvent(backfillCtx, v, markReadEvt)
 			}
 		}()
 	} else if markReadEvt != nil {
-		gc.queueRemoteEvent(ctx, markReadEvt)
+		gc.queueRemoteEvent(ctx, v, markReadEvt)
 	}
 }
 
@@ -774,13 +774,17 @@ func isLeftGroup(conv *gmproto.Conversation) bool {
 	return true
 }
 
-func (gc *GMClient) isEventForLeftGroup(ctx context.Context, evt bridgev2.RemoteEvent) bool {
+func (gc *GMClient) isEventForLeftGroup(ctx context.Context, conv *gmproto.Conversation, evt bridgev2.RemoteEvent) bool {
 	portalKey := evt.GetPortalKey()
 	if msg, ok := evt.(*MessageEvent); !ok || !isSelfLeftTombstone(msg.GetMessageStatus().GetStatus()) {
 		convID, err := gc.ParsePortalID(portalKey.ID)
 		if err != nil {
 			return false
-		} else if conv, ok := gc.chatInfoCache.Get(convID); !ok || !isLeftGroup(conv) {
+		}
+		if cached, ok := gc.chatInfoCache.Get(convID); ok && cached.GetLastMessageTimestamp() >= conv.GetLastMessageTimestamp() {
+			conv = cached
+		}
+		if !isLeftGroup(conv) {
 			return false
 		}
 	}
@@ -792,8 +796,8 @@ func (gc *GMClient) isEventForLeftGroup(ctx context.Context, evt bridgev2.Remote
 	return err == nil && member != nil && member.Membership == event.MembershipLeave
 }
 
-func (gc *GMClient) queueRemoteEvent(ctx context.Context, evt bridgev2.RemoteEvent) {
-	if evt.GetType() != bridgev2.RemoteEventChatDelete && gc.isEventForLeftGroup(ctx, evt) {
+func (gc *GMClient) queueRemoteEvent(ctx context.Context, conv *gmproto.Conversation, evt bridgev2.RemoteEvent) {
+	if evt.GetType() != bridgev2.RemoteEventChatDelete && gc.isEventForLeftGroup(ctx, conv, evt) {
 		zerolog.Ctx(ctx).Debug().
 			Stringer("event_type", evt.GetType()).
 			Str("portal_id", string(evt.GetPortalKey().ID)).
