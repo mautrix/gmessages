@@ -33,6 +33,7 @@ import (
 	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/bridgev2/simplevent"
+	"maunium.net/go/mautrix/event"
 
 	"go.mau.fi/mautrix-gmessages/pkg/connector/gmdb"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
@@ -376,7 +377,7 @@ func (gc *GMClient) resyncChatsWithPendingSends(ctx context.Context) {
 		}
 		delete(convIDs, conv.GetConversationID())
 		gc.chatInfoCache.Set(conv.GetConversationID(), conv)
-		gc.Main.br.QueueRemoteEvent(gc.UserLogin, &GMChatResync{
+		gc.queueRemoteEvent(ctx, conv, &GMChatResync{
 			g:             gc,
 			Conv:          conv,
 			AllowBackfill: true,
@@ -589,12 +590,12 @@ func clearMarkedUnread(ctx context.Context, portal *bridgev2.Portal) {
 	}
 }
 
-func (gc *GMClient) queueMarkUnread(v *gmproto.Conversation) {
+func (gc *GMClient) queueMarkUnread(ctx context.Context, v *gmproto.Conversation) {
 	ts := markedUnreadTS(v)
 	if ts == 0 {
 		return
 	}
-	gc.Main.br.QueueRemoteEvent(gc.UserLogin, &GMMarkUnread{
+	gc.queueRemoteEvent(ctx, v, &GMMarkUnread{
 		MarkUnread: simplevent.MarkUnread{
 			EventMeta: simplevent.EventMeta{
 				Type:      bridgev2.RemoteEventMarkUnread,
@@ -620,7 +621,7 @@ func (gc *GMClient) syncReadState(ctx context.Context, convs []*gmproto.Conversa
 		}
 		if conv.Unread {
 			gc.syncConversationMeta(conv)
-			gc.queueMarkUnread(conv)
+			gc.queueMarkUnread(ctx, conv)
 			continue
 		}
 		gc.conversationMetaLock.Lock()
@@ -631,7 +632,7 @@ func (gc *GMClient) syncReadState(ctx context.Context, convs []*gmproto.Conversa
 			continue
 		}
 		meta, _ := gc.syncConversationMeta(conv)
-		gc.Main.br.QueueRemoteEvent(gc.UserLogin, gc.makeReadReceipt(conv, meta))
+		gc.queueRemoteEvent(ctx, conv, gc.makeReadReceipt(conv, meta))
 		markedRead++
 	}
 	if markedRead > 0 {
@@ -709,13 +710,13 @@ func (gc *GMClient) syncConversationBackground(ctx context.Context, v *gmproto.C
 		meta:          meta,
 		gen:           gen,
 	}
-	gc.Main.br.QueueRemoteEvent(gc.UserLogin, evt)
+	gc.queueRemoteEvent(ctx, v, evt)
 	switch v.Status {
 	case gmproto.ConversationStatus_SPAM_FOLDER, gmproto.ConversationStatus_DELETED, gmproto.ConversationStatus_TRASH_FOLDER:
 		// Don't send read/backfill events if the chat is being deleted
 		return
 	}
-	gc.queueMarkUnread(v)
+	gc.queueMarkUnread(ctx, v)
 	var markReadEvt *simplevent.Receipt
 	if !v.Unread && v.LastMessageTimestamp != 0 {
 		markReadEvt = gc.makeReadReceipt(v, meta)
@@ -746,14 +747,64 @@ func (gc *GMClient) syncConversationBackground(ctx context.Context, v *gmproto.C
 					Msg("Backfill was cancelled by a newer backfill")
 				return
 			}
-			gc.Main.br.QueueRemoteEvent(gc.UserLogin, backfillEvt)
+			gc.queueRemoteEvent(backfillCtx, nil, backfillEvt)
 			if markReadEvt != nil {
-				gc.Main.br.QueueRemoteEvent(gc.UserLogin, markReadEvt)
+				gc.queueRemoteEvent(backfillCtx, nil, markReadEvt)
 			}
 		}()
 	} else if markReadEvt != nil {
-		gc.Main.br.QueueRemoteEvent(gc.UserLogin, markReadEvt)
+		gc.queueRemoteEvent(ctx, v, markReadEvt)
 	}
+}
+
+func isSelfLeftTombstone(status gmproto.MessageStatusType) bool {
+	return status == gmproto.MessageStatusType_TOMBSTONE_SELF_LEFT ||
+		status == gmproto.MessageStatusType_MESSAGE_STATUS_TOMBSTONE_ENCRYPTED_GROUP_SELF_LEFT
+}
+
+func isLeftGroup(conv *gmproto.Conversation) bool {
+	if !conv.GetReadOnly() || !conv.GetIsGroupChat() {
+		return false
+	}
+	for _, pcp := range conv.GetParticipants() {
+		if pcp.GetIsMe() {
+			return false
+		}
+	}
+	return true
+}
+
+func (gc *GMClient) isEventForLeftGroup(ctx context.Context, conv *gmproto.Conversation, evt bridgev2.RemoteEvent) bool {
+	portalKey := evt.GetPortalKey()
+	if msg, ok := evt.(*MessageEvent); !ok || !isSelfLeftTombstone(msg.GetMessageStatus().GetStatus()) {
+		if conv == nil {
+			convID, err := gc.ParsePortalID(portalKey.ID)
+			if err != nil {
+				return false
+			}
+			conv, _ = gc.chatInfoCache.Get(convID)
+		}
+		if !isLeftGroup(conv) {
+			return false
+		}
+	}
+	portal, err := gc.Main.br.GetExistingPortalByKey(ctx, portalKey)
+	if err != nil || portal == nil || portal.MXID == "" {
+		return false
+	}
+	member, err := gc.Main.br.Matrix.GetMemberInfo(ctx, portal.MXID, gc.UserLogin.UserMXID)
+	return err == nil && member != nil && member.Membership == event.MembershipLeave
+}
+
+func (gc *GMClient) queueRemoteEvent(ctx context.Context, conv *gmproto.Conversation, evt bridgev2.RemoteEvent) {
+	if evt.GetType() != bridgev2.RemoteEventChatDelete && gc.isEventForLeftGroup(ctx, conv, evt) {
+		zerolog.Ctx(ctx).Debug().
+			Stringer("event_type", evt.GetType()).
+			Str("portal_id", string(evt.GetPortalKey().ID)).
+			Msg("Dropping event for group the user has left")
+		return
+	}
+	gc.Main.br.QueueRemoteEvent(gc.UserLogin, evt)
 }
 
 var errDontSyncConversation = errors.New("conversation should not be synced")
