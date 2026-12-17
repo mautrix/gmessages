@@ -776,7 +776,11 @@ func isLeftGroup(conv *gmproto.Conversation) bool {
 
 func (gc *GMClient) isEventForLeftGroup(ctx context.Context, conv *gmproto.Conversation, evt bridgev2.RemoteEvent) bool {
 	portalKey := evt.GetPortalKey()
-	if msg, ok := evt.(*MessageEvent); !ok || !isSelfLeftTombstone(msg.GetMessageStatus().GetStatus()) {
+	if msg, ok := evt.(*MessageEvent); ok {
+		if !isSelfLeftTombstone(msg.GetMessageStatus().GetStatus()) {
+			return false
+		}
+	} else {
 		if conv == nil {
 			convID, err := gc.ParsePortalID(portalKey.ID)
 			if err != nil {
