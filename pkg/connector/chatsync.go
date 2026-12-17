@@ -747,9 +747,9 @@ func (gc *GMClient) syncConversationBackground(ctx context.Context, v *gmproto.C
 					Msg("Backfill was cancelled by a newer backfill")
 				return
 			}
-			gc.queueRemoteEvent(backfillCtx, v, backfillEvt)
+			gc.queueRemoteEvent(backfillCtx, nil, backfillEvt)
 			if markReadEvt != nil {
-				gc.queueRemoteEvent(backfillCtx, v, markReadEvt)
+				gc.queueRemoteEvent(backfillCtx, nil, markReadEvt)
 			}
 		}()
 	} else if markReadEvt != nil {
@@ -777,12 +777,12 @@ func isLeftGroup(conv *gmproto.Conversation) bool {
 func (gc *GMClient) isEventForLeftGroup(ctx context.Context, conv *gmproto.Conversation, evt bridgev2.RemoteEvent) bool {
 	portalKey := evt.GetPortalKey()
 	if msg, ok := evt.(*MessageEvent); !ok || !isSelfLeftTombstone(msg.GetMessageStatus().GetStatus()) {
-		convID, err := gc.ParsePortalID(portalKey.ID)
-		if err != nil {
-			return false
-		}
-		if cached, ok := gc.chatInfoCache.Get(convID); ok && cached.GetLastMessageTimestamp() >= conv.GetLastMessageTimestamp() {
-			conv = cached
+		if conv == nil {
+			convID, err := gc.ParsePortalID(portalKey.ID)
+			if err != nil {
+				return false
+			}
+			conv, _ = gc.chatInfoCache.Get(convID)
 		}
 		if !isLeftGroup(conv) {
 			return false
