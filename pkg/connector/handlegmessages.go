@@ -198,16 +198,18 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 				Bool("syncing_mobile_database", gc.syncingMobileDatabase.Load()).
 				Bool("syncing_conversations", gc.syncingConversations.Load()).
 				Msg("Ignoring MESSAGE_DELETED during resync")
+		} else if msgEvt := (&MessageEvent{WrappedMessage: evt, g: gc}); gc.isEventForLeftGroup(ctx, nil, msgEvt) {
+			log.Debug().
+				Str("conversation_id", evt.GetConversationID()).
+				Str("message_id", evt.GetMessageID()).
+				Msg("Dropping message for group the user has left")
 		} else {
 			// There's an extra layer of queueing because QueueRemoteEvent calls some methods on MessageEvent,
 			// which may need to fetch conversations from the phone (to get the stable ID).
 			gc.trackQueuedMessage(evt.GetConversationID(), evt.GetMessageID(), evt.GetTimestamp())
 			if !gc.runInMessageOrder(func() {
 				gc.deduplicateDMBeforePortalCreation(ctx, evt)
-				gc.queueRemoteEvent(ctx, nil, &MessageEvent{
-					WrappedMessage: evt,
-					g:              gc,
-				})
+				gc.Main.br.QueueRemoteEvent(gc.UserLogin, msgEvt)
 			}) {
 				log.Warn().
 					Str("conversation_id", evt.GetConversationID()).
