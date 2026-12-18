@@ -420,6 +420,16 @@ func (s *SessionHandler) sendAckRequest() {
 	if s == nil {
 		return
 	}
+	s.sendAckRequestContext(s.client.Logger.WithContext(context.TODO()))
+}
+
+func (s *SessionHandler) sendAckRequestContext(ctx context.Context) {
+	if s == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = s.client.Logger.WithContext(context.TODO())
+	}
 	s.ackMapLock.Lock()
 	dataToAck := s.ackMap
 	s.ackMap = nil
@@ -449,7 +459,7 @@ func (s *SessionHandler) sendAckRequest() {
 		url = util.AckMessagesURLGoogle
 	}
 	_, err := typedHTTPResponse[*gmproto.OutgoingRPCResponse](
-		s.client.makeProtobufHTTPRequest(url, payload, ContentTypePBLite),
+		s.client.makeProtobufHTTPRequestContext(ctx, url, payload, ContentTypePBLite, false),
 	)
 	if err != nil {
 		// Unacked messages may stall event delivery, so re-queue them to retry on the next tick.
