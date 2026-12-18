@@ -40,6 +40,7 @@ import (
 	"go.mau.fi/util/jsontime"
 	"go.mau.fi/util/ptr"
 	"golang.org/x/exp/maps"
+	"google.golang.org/protobuf/proto"
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/database"
@@ -338,6 +339,10 @@ func (gc *GMClient) deduplicateDMBeforePortalCreation(ctx context.Context, msg *
 	case gmproto.ConversationStatus_ACTIVE, gmproto.ConversationStatus_ARCHIVED, gmproto.ConversationStatus_KEEP_ARCHIVED:
 	default:
 		return
+	}
+	if conv.GetLastMessageTimestamp() < msg.GetTimestamp() {
+		conv = proto.Clone(conv).(*gmproto.Conversation)
+		conv.LastMessageTimestamp = msg.GetTimestamp()
 	}
 	err = gc.deduplicateDM(ctx, conv)
 	if err != nil && !errors.Is(err, errDontSyncConversation) {
