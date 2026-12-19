@@ -307,7 +307,7 @@ func (c *Client) DownloadMedia(ctx context.Context, mediaID string, key []byte) 
 		size, err = stream.DecryptedSize(res.ContentLength)
 		if err != nil {
 			_ = res.Body.Close()
-			return nil, -1, fmt.Errorf("failed to read media header: %w", err)
+			return nil, -1, fmt.Errorf("failed to read media header (content length %d, %s): %w", res.ContentLength, res.Proto, err)
 		}
 	}
 	return stream, size, nil

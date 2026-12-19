@@ -54,6 +54,7 @@ const (
 var (
 	errDirectMediaNotConnected  = mautrix.MUnknown.WithMessage("Google Messages is not connected").WithStatus(http.StatusServiceUnavailable).WithCanRetry(true)
 	errDirectMediaRefreshFailed = mautrix.MUnknown.WithMessage("Failed to request new media ID from phone").WithStatus(http.StatusGatewayTimeout).WithCanRetry(true)
+	errDirectMediaInterrupted   = mautrix.MUnknown.WithMessage("Connection to Google Messages closed while fetching the media").WithStatus(http.StatusBadGateway).WithCanRetry(true)
 )
 
 type directMediaRefreshFailure struct {
@@ -207,6 +208,9 @@ func (gc *GMConnector) Download(ctx context.Context, mediaID networkid.MediaID, 
 		default:
 			return nil, mautrix.MUnknown.WithMessage("Google Messages returned HTTP %d while fetching the media", httpErr.Resp.StatusCode).WithStatus(http.StatusBadGateway).WithCanRetry(true)
 		}
+	} else if errors.Is(err, io.ErrUnexpectedEOF) {
+		zerolog.Ctx(ctx).Debug().Err(err).Msg("Media download from Google Messages was interrupted")
+		return nil, errDirectMediaInterrupted
 	} else if err != nil {
 		return nil, err
 	}
