@@ -201,6 +201,9 @@ func NewClient(authData *AuthData, pk *PushKeys, logger zerolog.Logger, httpSett
 		getUpdatesWaiters: exsync.NewMap[context.Context, context.CancelCauseFunc](),
 		getUpdatesLock:    exsync.NewChanMutex(),
 	}
+	if httpSettings.ResponseHeaderTimeout < 30*time.Second {
+		httpSettings = httpSettings.WithResponseHeaderTimeout(30 * time.Second)
+	}
 	cli := &Client{
 		AuthData:       authData,
 		PushKeys:       pk,
