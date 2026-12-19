@@ -358,15 +358,16 @@ func (gc *GMClient) pendingSendChats() map[string]struct{} {
 // resyncChatsWithPendingSends is triggered when the phone reports that it has stopped
 // throttling pushes. Grab any pending sends without echos and sync those conversations.
 func (gc *GMClient) resyncChatsWithPendingSends(ctx context.Context) {
-	if !gc.pendingSendResyncRunning.CompareAndSwap(false, true) {
+	if !gc.pendingSendResyncPending.CompareAndSwap(false, true) {
 		return
 	}
-	defer gc.pendingSendResyncRunning.Store(false)
 	select {
 	case <-time.After(pendingSendResyncDelay):
 	case <-ctx.Done():
+		gc.pendingSendResyncPending.Store(false)
 		return
 	}
+	gc.pendingSendResyncPending.Store(false)
 	convIDs := gc.pendingSendChats()
 	if len(convIDs) == 0 {
 		return

@@ -82,7 +82,7 @@ type GMClient struct {
 	pushThrottleStarted      time.Time
 	pushThrottleAnchor       time.Time
 	lastPushThrottleEnd      time.Time
-	pendingSendResyncRunning atomic.Bool
+	pendingSendResyncPending atomic.Bool
 	phoneHasNoSIM            atomic.Bool
 	stallRecoveryRunning     atomic.Bool
 	phoneCheckRunning        atomic.Bool
