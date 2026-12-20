@@ -1993,9 +1993,9 @@ func (gc *GMClient) schedulePendingMediaRequest(messageID, actionMessageID strin
 }
 
 func (gc *GMClient) requestPendingMedia(key fullMediaRequestKey) {
+	defer gc.pendingMediaReqs.Remove(key)
 	cli := gc.Client
 	if cli == nil || !cli.IsLoggedIn() {
-		gc.pendingMediaReqs.Remove(key)
 		return
 	}
 	log := gc.UserLogin.Log.With().
@@ -2007,27 +2007,22 @@ func (gc *GMClient) requestPendingMedia(key fullMediaRequestKey) {
 	parts, err := gc.Main.br.DB.Message.GetAllPartsByID(ctx, gc.UserLogin.ID, gc.MakeMessageID(key.MessageID))
 	if err != nil {
 		log.Err(err).Msg("Failed to check message parts before requesting pending media")
-		gc.pendingMediaReqs.Remove(key)
 		return
 	}
 	part := DBMessages(parts).findMediaPart(key.ActionMessageID)
 	if part == nil {
-		gc.pendingMediaReqs.Remove(key)
 		return
 	}
 	meta := part.Metadata.(*MessageMetadata)
 	if !meta.MediaPending || meta.MediaID != "" {
-		gc.pendingMediaReqs.Remove(key)
 		return
 	}
 	if !gc.PhoneResponding {
-		gc.pendingMediaReqs.Remove(key)
 		return
 	}
 	msg, err := cli.GetFullSizeImage(ctx, key.MessageID, key.ActionMessageID)
 	if err != nil {
 		log.Err(err).Msg("Failed to request pending media")
-		gc.pendingMediaReqs.Remove(key)
 		return
 	}
 	log.Debug().Msg("Requested pending media")
