@@ -182,9 +182,7 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 			Str("tmp_id", evt.GetTmpID()).
 			Bool("is_old", evt.IsOld).
 			Msg("Received message")
-		switch evt.GetMessageStatus().GetStatus() {
-		case gmproto.MessageStatusType_OUTGOING_COMPLETE, gmproto.MessageStatusType_OUTGOING_DELIVERED, gmproto.MessageStatusType_OUTGOING_DISPLAYED,
-			gmproto.MessageStatusType_INCOMING_COMPLETE, gmproto.MessageStatusType_INCOMING_DELIVERED, gmproto.MessageStatusType_INCOMING_DISPLAYED:
+		if isCompletedMessageStatus(evt.GetMessageStatus().GetStatus()) {
 			err := gc.bumpDMLastMessageTime(ctx, evt.GetConversationID(), jsontime.UMicroInt(evt.GetTimestamp()))
 			if err != nil {
 				log.Err(err).Msg("Failed to bump DM last message time")
@@ -1492,6 +1490,14 @@ func (m *MessageEvent) HandleExisting(ctx context.Context, portal *bridgev2.Port
 			logEvt = logEvt.Dict("pending_media_debug_data", debugData)
 		}
 		logEvt.Msg("Nothing changed in message update, just syncing reactions")
+		if hasPendingMedia && isCompletedMessageStatus(newStatus) && time.Since(m.GetTimestamp()) < pendingMediaMaxAge {
+			for _, part := range m.MessageInfo {
+				media, ok := part.GetData().(*gmproto.MessageInfo_MediaContent)
+				if ok && media.MediaContent.GetMediaID() == "" && media.MediaContent.GetThumbnailMediaID() == "" {
+					m.g.schedulePendingMediaRequest(m.MessageID, part.GetActionMessageID())
+				}
+			}
+		}
 		return result, nil
 	}
 	log.Debug().
@@ -1755,6 +1761,11 @@ func (gc *GMClient) ConvertGoogleMessage(ctx context.Context, portal *bridgev2.P
 				MsgType: event.MsgNotice,
 				Body:    fmt.Sprintf("Waiting for attachment %s", data.MediaContent.GetMediaName()),
 			}
+			if !dontBridge &&
+				isCompletedMessageStatus(m.GetMessageStatus().GetStatus()) &&
+				time.Since(time.UnixMicro(m.GetTimestamp())) < pendingMediaMaxAge {
+				gc.schedulePendingMediaRequest(m.MessageID, part.GetActionMessageID())
+			}
 		} else if contentPtr, mediaID, isThumbnail, err := gc.convertGoogleMedia(ctx, portal, intent, m.MessageID, data.MediaContent, dbMeta); err != nil {
 			dbMeta.MediaFailed = isPermanentMediaError(err)
 			dbMeta.MediaPending = !dbMeta.MediaFailed
@@ -1948,13 +1959,128 @@ func isPermanentMediaError(err error) bool {
 	return errors.Is(err, bridgev2.ErrMediaTooLarge) || errors.Is(err, bridgev2.ErrMediaConvertFailed)
 }
 
+const (
+	pendingMediaRequestDelay = 1 * time.Minute
+	pendingMediaMaxAge       = 24 * time.Hour
+)
+
 type fullMediaRequestKey struct {
 	MessageID       string
 	ActionMessageID string
 }
 
+func isCompletedMessageStatus(status gmproto.MessageStatusType) bool {
+	switch status {
+	case gmproto.MessageStatusType_OUTGOING_COMPLETE, gmproto.MessageStatusType_OUTGOING_DELIVERED, gmproto.MessageStatusType_OUTGOING_DISPLAYED,
+		gmproto.MessageStatusType_INCOMING_COMPLETE, gmproto.MessageStatusType_INCOMING_DELIVERED, gmproto.MessageStatusType_INCOMING_DISPLAYED:
+		return true
+	default:
+		return false
+	}
+}
+
+func (gc *GMClient) schedulePendingMediaRequest(messageID, actionMessageID string) {
+	if actionMessageID == "" {
+		return
+	}
+	key := fullMediaRequestKey{MessageID: messageID, ActionMessageID: actionMessageID}
+	if !gc.pendingMediaReqs.Add(key) {
+		return
+	}
+	time.AfterFunc(pendingMediaRequestDelay, func() {
+		gc.requestPendingMedia(key)
+	})
+}
+
+func (gc *GMClient) requestPendingMedia(key fullMediaRequestKey) {
+	cli := gc.Client
+	if cli == nil || !cli.IsLoggedIn() {
+		gc.pendingMediaReqs.Remove(key)
+		return
+	}
+	log := gc.UserLogin.Log.With().
+		Str("action", "request pending media").
+		Str("message_id", key.MessageID).
+		Str("part_id", key.ActionMessageID).
+		Logger()
+	ctx := log.WithContext(gc.Main.br.BackgroundCtx)
+	parts, err := gc.Main.br.DB.Message.GetAllPartsByID(ctx, gc.UserLogin.ID, gc.MakeMessageID(key.MessageID))
+	if err != nil {
+		log.Err(err).Msg("Failed to check message parts before requesting pending media")
+		gc.pendingMediaReqs.Remove(key)
+		return
+	}
+	part := DBMessages(parts).findMediaPart(key.ActionMessageID)
+	if part == nil {
+		gc.pendingMediaReqs.Remove(key)
+		return
+	}
+	meta := part.Metadata.(*MessageMetadata)
+	if !meta.MediaPending || meta.MediaID != "" {
+		gc.pendingMediaReqs.Remove(key)
+		return
+	}
+	if !gc.PhoneResponding {
+		gc.pendingMediaReqs.Remove(key)
+		return
+	}
+	msg, err := cli.GetFullSizeImage(ctx, key.MessageID, key.ActionMessageID)
+	if err != nil {
+		log.Err(err).Msg("Failed to request pending media")
+		gc.pendingMediaReqs.Remove(key)
+		return
+	}
+	log.Debug().Msg("Requested pending media")
+	gc.queueFetchedFullMedia(ctx, msg, key.MessageID, key.ActionMessageID)
+}
+
+func (gc *GMClient) queueFetchedFullMedia(ctx context.Context, msg *gmproto.Message, messageID, actionMessageID string) {
+	if msg == nil ||
+		msg.GetMessageID() != messageID ||
+		msg.GetConversationID() == "" ||
+		msg.GetMessageStatus().GetStatus() == gmproto.MessageStatusType_MESSAGE_DELETED {
+		return
+	}
+	var mediaID string
+	for _, part := range msg.GetMessageInfo() {
+		if part.GetActionMessageID() == actionMessageID {
+			mediaID = part.GetMediaContent().GetMediaID()
+			break
+		}
+	}
+	if mediaID == "" {
+		return
+	}
+	parts, err := gc.Main.br.DB.Message.GetAllPartsByID(ctx, gc.UserLogin.ID, gc.MakeMessageID(messageID))
+	if err != nil {
+		return
+	}
+	existingPart := DBMessages(parts).findMediaPart(actionMessageID)
+	if existingPart == nil {
+		return
+	}
+	existingMeta := existingPart.Metadata.(*MessageMetadata)
+	if existingMeta.MediaID == mediaID || slices.Contains(existingMeta.MediaIDs, mediaID) {
+		return
+	}
+	wrapped := &libgm.WrappedMessage{
+		Message: msg,
+	}
+	gc.runInMessageOrder(func() {
+		gc.deduplicateDMBeforePortalCreation(ctx, wrapped)
+		gc.Main.br.QueueRemoteEvent(gc.UserLogin, &MessageEvent{
+			WrappedMessage: wrapped,
+			g:              gc,
+		})
+	})
+}
+
 func (gc *GMClient) requestFullMedia(ctx context.Context, messageID, actionMessageID string) {
 	if actionMessageID == "" {
+		return
+	}
+	cli := gc.Client
+	if cli == nil || !cli.IsLoggedIn() {
 		return
 	}
 	log := zerolog.Ctx(ctx)
@@ -1967,18 +2093,19 @@ func (gc *GMClient) requestFullMedia(ctx context.Context, messageID, actionMessa
 			Msg("Not re-requesting full size media")
 		return
 	}
-	_, err := gc.Client.GetFullSizeImage(ctx, messageID, actionMessageID)
+	msg, err := cli.GetFullSizeImage(ctx, messageID, actionMessageID)
 	if err != nil {
 		log.Err(err).
 			Str("action", "request full size media").
 			Str("message_id", messageID).
 			Str("part_id", actionMessageID).
 			Msg("Failed to request full media")
-	} else {
-		log.Debug().
-			Str("action", "request full size media").
-			Str("message_id", messageID).
-			Str("part_id", actionMessageID).
-			Msg("Requested full size media")
+		return
 	}
+	log.Debug().
+		Str("action", "request full size media").
+		Str("message_id", messageID).
+		Str("part_id", actionMessageID).
+		Msg("Requested full size media")
+	gc.queueFetchedFullMedia(ctx, msg, messageID, actionMessageID)
 }
