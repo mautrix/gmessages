@@ -251,23 +251,34 @@ func (c *Client) deduplicateUpdate(id string, msg *IncomingRPCMessage) bool {
 func (c *Client) HandleRPCMsg(rawMsg *gmproto.IncomingRPCMessage) {
 	msg, err := c.decryptInternalMessage(rawMsg)
 	if err != nil {
-		c.Logger.Err(err).
-			Str("message_id", rawMsg.ResponseID).
-			Stringer("bugle_route", rawMsg.BugleRoute).
-			Stringer("message_type", rawMsg.MessageType).
-			Bool("google_account", c.AuthData.IsGoogleAccount()).
-			Bool("mobile_matches", rawMsg.GetMobile().GetSourceID() == c.AuthData.Mobile.GetSourceID()).
-			Bool("browser_matches", rawMsg.GetBrowser().GetSourceID() == c.AuthData.Browser.GetSourceID()).
-			Msg("Failed to decode incoming RPC message")
-		c.sessionHandler.queueMessageAck(rawMsg.ResponseID)
+		var fatal bool
 		if errors.Is(err, crypto.ErrHMACMismatch) {
 			if c.skipCount > 0 {
 				c.skipCount--
 			} else if rawMsg.GetBrowser().GetSourceID() == c.AuthData.Browser.GetSourceID() &&
 				rawMsg.GetMobile().GetSourceID() == c.AuthData.Mobile.GetSourceID() &&
 				c.hmacFailures.Add(1) == hmacFailureLimit {
-				c.triggerEvent(&events.ListenFatalError{Error: fmt.Errorf("%w: %d data events in a row failed to decrypt", ErrPairingKeysRejected, hmacFailureLimit)})
+				fatal = true
 			}
+		}
+		evt := c.Logger.Err(err).
+			Str("message_id", rawMsg.ResponseID).
+			Stringer("bugle_route", rawMsg.BugleRoute).
+			Stringer("message_type", rawMsg.MessageType).
+			Bool("google_account", c.AuthData.IsGoogleAccount()).
+			Bool("mobile_matches", rawMsg.GetMobile().GetSourceID() == c.AuthData.Mobile.GetSourceID()).
+			Bool("browser_matches", rawMsg.GetBrowser().GetSourceID() == c.AuthData.Browser.GetSourceID()).
+			Str("timestamp", rawMsg.GetTimestamp()).
+			Uint64("start_execute", rawMsg.GetStartExecute()).
+			Int("skip_count", c.skipCount).
+			Int32("hmac_failures", c.hmacFailures.Load())
+		if !c.AuthData.DestPairedAt.IsZero() {
+			evt = evt.Time("dest_paired_at", c.AuthData.DestPairedAt)
+		}
+		evt.Msg("Failed to decode incoming RPC message")
+		c.sessionHandler.queueMessageAck(rawMsg.ResponseID)
+		if fatal {
+			c.triggerEvent(&events.ListenFatalError{Error: fmt.Errorf("%w: %d data events in a row failed to decrypt", ErrPairingKeysRejected, hmacFailureLimit)})
 		}
 		return
 	}
