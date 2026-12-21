@@ -78,18 +78,6 @@ func (c *Config) recentSyncFolders() []folderSyncLimit {
 	return folders
 }
 
-// The inbox is always listed, even with a count of 0, since that's where sent-to chats are.
-func (c *Config) pendingSendSyncFolders(minCount int) []folderSyncLimit {
-	folders := []folderSyncLimit{{
-		Folder: gmproto.ListConversationsRequest_INBOX,
-		Limit:  max(minCount, recentSyncLimit(c.InitialChatSyncCount)),
-	}}
-	if limit := recentSyncLimit(c.InitialArchiveSyncCount); limit > 0 {
-		folders = append(folders, folderSyncLimit{Folder: gmproto.ListConversationsRequest_ARCHIVE, Limit: max(minCount, limit)})
-	}
-	return folders
-}
-
 // initialSyncFolders returns the folders to page through once per login. Folders that are
 // disabled or already fully covered by the per-connection sync are skipped.
 func (c *Config) initialSyncFolders() []folderSyncLimit {
@@ -288,6 +276,32 @@ func (gc *GMClient) resyncAfterDataResume(ctx context.Context, lastDataReceived 
 	})
 }
 
+func (gc *GMClient) endPushThrottle(ctx context.Context, fallbackAnchor time.Time) {
+	gc.resetPushStream()
+	gc.pushThrottled.Store(false)
+	gc.lastPushThrottleEnd = time.Now()
+	anchor := gc.pushThrottleAnchor
+	if anchor.IsZero() || (!fallbackAnchor.IsZero() && fallbackAnchor.Before(anchor)) {
+		anchor = fallbackAnchor
+	}
+	gc.pushThrottleStarted = time.Time{}
+	gc.pushThrottleAnchor = time.Time{}
+	gc.resyncAfterPushThrottle(ctx, anchor)
+	go gc.resyncChatsWithPendingSends(context.WithoutCancel(ctx))
+}
+
+func (gc *GMClient) resyncAfterPushThrottle(ctx context.Context, anchor time.Time) {
+	if anchor.IsZero() {
+		return
+	}
+	gc.runInMessageOrder(func() {
+		zerolog.Ctx(ctx).Debug().
+			Time("last_data_received", anchor).
+			Msg("Push throttling ended, checking for missed events")
+		gc.syncMissedEvents(ctx, anchor, true)
+	})
+}
+
 func (gc *GMClient) syncMissedEvents(ctx context.Context, lastDataReceived time.Time, minimalSync bool) {
 	if _, err := gc.SyncConversations(ctx, lastDataReceived, minimalSync); err != nil && !lastDataReceived.IsZero() {
 		gc.noDataReceivedRecently = true
@@ -305,9 +319,9 @@ type pendingSend struct {
 const browserActiveReadSyncInterval = 1 * time.Hour
 
 const (
-	pendingSendTrackMaxAge      = 1 * time.Hour
-	pendingSendResyncDelay      = 15 * time.Second
-	pendingSendResyncExtraChats = 10
+	pendingSendTrackMaxAge = 1 * time.Hour
+	pendingSendResyncDelay = 15 * time.Second
+	pushThrottleDrainGrace = 2 * time.Second
 )
 
 func (gc *GMClient) trackPendingSend(txnID networkid.TransactionID, convID string) {
@@ -345,11 +359,16 @@ func (gc *GMClient) pendingSendChats() map[string]struct{} {
 // resyncChatsWithPendingSends is triggered when the phone reports that it has stopped
 // throttling pushes. Grab any pending sends without echos and sync those conversations.
 func (gc *GMClient) resyncChatsWithPendingSends(ctx context.Context) {
+	if !gc.pendingSendResyncPending.CompareAndSwap(false, true) {
+		return
+	}
 	select {
 	case <-time.After(pendingSendResyncDelay):
 	case <-ctx.Done():
+		gc.pendingSendResyncPending.Store(false)
 		return
 	}
+	gc.pendingSendResyncPending.Store(false)
 	convIDs := gc.pendingSendChats()
 	if len(convIDs) == 0 {
 		return
@@ -360,23 +379,24 @@ func (gc *GMClient) resyncChatsWithPendingSends(ctx context.Context) {
 	}
 	log := gc.UserLogin.Log.With().Str("action", "resync chats with pending sends").Logger()
 	ctx = log.WithContext(ctx)
-	folders := gc.Main.Config.pendingSendSyncFolders(len(convIDs) + pendingSendResyncExtraChats)
 	log.Debug().
 		Int("pending_chat_count", len(convIDs)).
-		Int("list_count", folders[0].Limit).
 		Msg("Push throttling ended with sends still waiting for an echo, resyncing affected chats")
-	convs, err := listRecentConversations(ctx, cli.ListConversations, folders)
-	if err != nil {
-		log.Err(err).Msg("Failed to list conversations to resync pending sends")
-		return
-	}
 	var resynced int
-	for _, conv := range convs {
-		if _, ok := convIDs[conv.GetConversationID()]; !ok {
+	for convID := range convIDs {
+		conv, err := cli.GetConversation(ctx, convID)
+		if err != nil {
+			log.Err(err).Str("conversation_id", convID).Msg("Failed to get conversation to resync pending sends")
+			continue
+		} else if conv == nil {
 			continue
 		}
-		delete(convIDs, conv.GetConversationID())
-		gc.chatInfoCache.Set(conv.GetConversationID(), conv)
+		switch conv.GetStatus() {
+		case gmproto.ConversationStatus_ACTIVE, gmproto.ConversationStatus_ARCHIVED, gmproto.ConversationStatus_KEEP_ARCHIVED:
+		default:
+			continue
+		}
+		gc.chatInfoCache.Set(convID, conv)
 		gc.queueRemoteEvent(ctx, conv, &GMChatResync{
 			g:             gc,
 			Conv:          conv,
@@ -387,7 +407,7 @@ func (gc *GMClient) resyncChatsWithPendingSends(ctx context.Context) {
 	}
 	log.Debug().
 		Int("resynced", resynced).
-		Int("not_in_conversation_list", len(convIDs)).
+		Int("failed", len(convIDs)-resynced).
 		Msg("Queued backfills for chats with pending sends")
 }
 
@@ -510,7 +530,7 @@ func (gc *GMClient) syncConversation(ctx context.Context, v *gmproto.Conversatio
 	log.Debug().Any("conversation_data", convCopy).Msg("Got conversation update")
 	switch v.Status {
 	case gmproto.ConversationStatus_ACTIVE, gmproto.ConversationStatus_ARCHIVED, gmproto.ConversationStatus_KEEP_ARCHIVED:
-		err := gc.deduplicateDM(ctx, v)
+		err := gc.deduplicateDM(ctx, v, jsontime.UMicroInt(v.LastMessageTimestamp))
 		if errors.Is(err, errDontSyncConversation) {
 			return
 		} else if err != nil {
@@ -830,14 +850,13 @@ func (gc *GMClient) bumpDMLastMessageTime(ctx context.Context, convID string, ts
 	return nil
 }
 
-func (gc *GMClient) deduplicateDM(ctx context.Context, evt *gmproto.Conversation) error {
+func (gc *GMClient) deduplicateDM(ctx context.Context, evt *gmproto.Conversation, lastMessageTS jsontime.UnixMicro) error {
 	phoneNumber := getOtherUserPhone(evt)
 	if phoneNumber == "" {
 		return nil
 	}
 	portalKey := gc.MakePortalKey(evt.ConversationID)
 	portalID := portalKey.ID
-	lastMessageTS := jsontime.UMicroInt(evt.LastMessageTimestamp)
 	log := zerolog.Ctx(ctx).With().
 		Str("action", "deduplicate dm").
 		Str("phone_number", phoneNumber).

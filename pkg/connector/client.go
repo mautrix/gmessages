@@ -60,32 +60,37 @@ type GMClient struct {
 	Meta      *UserLoginMetadata
 
 	fullMediaRequests          *exsync.Set[fullMediaRequestKey]
+	pendingMediaReqs           *exsync.Set[fullMediaRequestKey]
 	directMediaRefreshes       singleflight.Group
 	directMediaRefreshWaiters  *exsync.Map[fullMediaRequestKey, chan *gmproto.MediaContent]
 	directMediaRefreshFailures *exsync.Map[fullMediaRequestKey, directMediaRefreshFailure]
 
-	longPollingError       error
-	browserInactiveType    status.BridgeStateErrorCode
-	SwitchedToGoogleLogin  bool
-	batteryLow             bool
-	mobileData             bool
-	PhoneResponding        bool
-	ready                  bool
-	sessionID              string
-	batteryLowAlertSent    time.Time
-	didHackySetActive      bool
-	noDataReceivedRecently bool
-	lastDataReceived       time.Time
-	syncingConversations   atomic.Bool
-	syncingMobileDatabase  atomic.Bool
-	pushThrottled          atomic.Bool
-	phoneHasNoSIM          atomic.Bool
-	stallRecoveryRunning   atomic.Bool
-	phoneCheckRunning      atomic.Bool
-	lastConversationList   atomic.Int64
-	pushStreamGen          atomic.Uint64
-	pushStreamStart        atomic.Int64
-	avatarFetchTimedOutAt  atomic.Int64
+	longPollingError         error
+	browserInactiveType      status.BridgeStateErrorCode
+	SwitchedToGoogleLogin    bool
+	batteryLow               bool
+	mobileData               bool
+	PhoneResponding          bool
+	ready                    bool
+	sessionID                string
+	batteryLowAlertSent      time.Time
+	didHackySetActive        bool
+	noDataReceivedRecently   bool
+	lastDataReceived         time.Time
+	syncingConversations     atomic.Bool
+	syncingMobileDatabase    atomic.Bool
+	pushThrottled            atomic.Bool
+	pushThrottleStarted      time.Time
+	pushThrottleAnchor       time.Time
+	lastPushThrottleEnd      time.Time
+	pendingSendResyncPending atomic.Bool
+	phoneHasNoSIM            atomic.Bool
+	stallRecoveryRunning     atomic.Bool
+	phoneCheckRunning        atomic.Bool
+	lastConversationList     atomic.Int64
+	pushStreamGen            atomic.Uint64
+	pushStreamStart          atomic.Int64
+	avatarFetchTimedOutAt    atomic.Int64
 
 	lastAggressiveSetActive   atomic.Int64
 	aggressiveSetActiveStreak atomic.Int32
@@ -139,6 +144,7 @@ func (gc *GMConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 		longPollingError:    errors.New("not connected"),
 		PhoneResponding:     true,
 		fullMediaRequests:   exsync.NewSet[fullMediaRequestKey](),
+		pendingMediaReqs:    exsync.NewSet[fullMediaRequestKey](),
 		conversationMeta:    make(map[string]*conversationMeta),
 		chatInfoCache:       exsync.NewMap[string, *gmproto.Conversation](),
 		chatInfoFetchFailed: exsync.NewMap[string, time.Time](),
@@ -175,6 +181,10 @@ func (gc *GMConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 
 func (gc *GMClient) Connect(ctx context.Context) {
 	gc.resetPushStream()
+	gc.pushThrottled.Store(false)
+	gc.pushThrottleStarted = time.Time{}
+	gc.pushThrottleAnchor = time.Time{}
+	gc.lastPushThrottleEnd = time.Time{}
 	go gc.handleMessageQueue(ctx)
 	if gc.Client == nil {
 		gc.UserLogin.BridgeState.Send(status.BridgeState{
@@ -279,6 +289,7 @@ func (gc *GMClient) Disconnect() {
 	gc.SwitchedToGoogleLogin = false
 	gc.ready = false
 	gc.browserInactiveType = ""
+	gc.pushThrottled.Store(false)
 	if cancel := gc.stopChatListSync.Swap(nil); cancel != nil {
 		(*cancel)()
 	}
