@@ -187,6 +187,10 @@ func (gc *GMClient) wrapChatInfo(ctx context.Context, conv *gmproto.Conversation
 	if conv.ReadOnly && conv.IsGroupChat && hasSelf {
 		members.PowerLevels.Events[event.EventReaction] = 0
 		members.PowerLevels.EventsDefault = ptr.Ptr(0)
+	} else if conv.ReadOnly && conv.IsGroupChat {
+		self := members.MemberMap[""]
+		self.PowerLevel = ptr.Ptr(0)
+		members.MemberMap[""] = self
 	}
 	if userLoginChanged {
 		err := gc.UserLogin.Save(ctx)
