@@ -338,7 +338,7 @@ func (gc *GMClient) deduplicateDMBeforePortalCreation(ctx context.Context, msg *
 	default:
 		return
 	}
-	err = gc.deduplicateDM(ctx, conv)
+	err = gc.deduplicateDM(ctx, conv, jsontime.UMicroInt(max(conv.GetLastMessageTimestamp(), msg.GetTimestamp())))
 	if err != nil && !errors.Is(err, errDontSyncConversation) {
 		log.Err(err).Msg("Failed to deduplicate DM")
 	}

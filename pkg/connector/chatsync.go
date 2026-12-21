@@ -529,7 +529,7 @@ func (gc *GMClient) syncConversation(ctx context.Context, v *gmproto.Conversatio
 	log.Debug().Any("conversation_data", convCopy).Msg("Got conversation update")
 	switch v.Status {
 	case gmproto.ConversationStatus_ACTIVE, gmproto.ConversationStatus_ARCHIVED, gmproto.ConversationStatus_KEEP_ARCHIVED:
-		err := gc.deduplicateDM(ctx, v)
+		err := gc.deduplicateDM(ctx, v, jsontime.UMicroInt(v.LastMessageTimestamp))
 		if errors.Is(err, errDontSyncConversation) {
 			return
 		} else if err != nil {
@@ -799,14 +799,13 @@ func (gc *GMClient) bumpDMLastMessageTime(ctx context.Context, convID string, ts
 	return nil
 }
 
-func (gc *GMClient) deduplicateDM(ctx context.Context, evt *gmproto.Conversation) error {
+func (gc *GMClient) deduplicateDM(ctx context.Context, evt *gmproto.Conversation, lastMessageTS jsontime.UnixMicro) error {
 	phoneNumber := getOtherUserPhone(evt)
 	if phoneNumber == "" {
 		return nil
 	}
 	portalKey := gc.MakePortalKey(evt.ConversationID)
 	portalID := portalKey.ID
-	lastMessageTS := jsontime.UMicroInt(evt.LastMessageTimestamp)
 	log := zerolog.Ctx(ctx).With().
 		Str("action", "deduplicate dm").
 		Str("phone_number", phoneNumber).
