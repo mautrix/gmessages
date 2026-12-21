@@ -87,7 +87,7 @@ func (c *Client) makeProtobufHTTPRequestFull(ctx context.Context, params protobu
 		if reqErr != nil {
 			return res, reqErr
 		}
-		c.AuthData.UpdateCookiesFromResponse(res)
+		c.updateCookies(res)
 		if params.LongPoll || res.StatusCode < 500 || attempt >= ServerErrorMaxAttempts {
 			return res, nil
 		}
@@ -105,6 +105,23 @@ func (c *Client) makeProtobufHTTPRequestFull(ctx context.Context, params protobu
 			return nil, ctx.Err()
 		}
 	}
+}
+
+func (c *Client) updateCookies(resp *http.Response) {
+	update := c.AuthData.UpdateCookiesFromResponse(resp)
+	if !update.Changed {
+		return
+	}
+	followedRedirect := resp.Request != nil && resp.Request.Response != nil
+	if update.RemovedRequired || followedRedirect {
+		c.Logger.Debug().
+			Int("status_code", resp.StatusCode).
+			Bool("removed_required", update.RemovedRequired).
+			Bool("followed_redirect", followedRedirect).
+			Msg("Not reporting cookie changes from a response that removed required cookies or was redirected")
+		return
+	}
+	c.triggerEvent(&events.CookiesUpdated{})
 }
 
 func SAPISIDHash(origin, sapisid string) string {

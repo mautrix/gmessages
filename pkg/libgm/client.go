@@ -13,6 +13,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -103,15 +104,34 @@ func (ad *AuthData) AddCookiesToRequest(req *http.Request) {
 	}
 }
 
-func (ad *AuthData) UpdateCookiesFromResponse(resp *http.Response) {
+var RequiredCookies = []string{"SID", "HSID", "OSID", "SSID", "APISID", "SAPISID"}
+
+type CookieUpdate struct {
+	Changed         bool
+	RemovedRequired bool
+}
+
+func (ad *AuthData) UpdateCookiesFromResponse(resp *http.Response) (update CookieUpdate) {
 	ad.CookiesLock.Lock()
 	defer ad.CookiesLock.Unlock()
 	if ad.Cookies == nil {
 		return
 	}
+	now := time.Now()
 	for _, cookie := range resp.Cookies() {
-		ad.Cookies[cookie.Name] = cookie.Value
+		oldValue, existed := ad.Cookies[cookie.Name]
+		if cookie.MaxAge < 0 || (cookie.MaxAge == 0 && !cookie.Expires.IsZero() && !cookie.Expires.After(now)) {
+			if existed {
+				delete(ad.Cookies, cookie.Name)
+				update.Changed = true
+				update.RemovedRequired = update.RemovedRequired || slices.Contains(RequiredCookies, cookie.Name)
+			}
+		} else if !existed || oldValue != cookie.Value {
+			ad.Cookies[cookie.Name] = cookie.Value
+			update.Changed = true
+		}
 	}
+	return
 }
 
 func (ad *AuthData) HasCookies() bool {
@@ -460,7 +480,7 @@ func (c *Client) fetchConfig(ctx context.Context) (*gmproto.Config, error) {
 
 	resp, err := c.http.Do(req)
 	if resp != nil {
-		c.AuthData.UpdateCookiesFromResponse(resp)
+		c.updateCookies(resp)
 	}
 	config, err := typedHTTPResponse[*gmproto.Config](resp, err)
 	if err != nil {

@@ -126,6 +126,9 @@ type GMClient struct {
 	stickerLock           sync.Mutex
 	stickerPacks          []*gmproto.StickerPack
 	stickerPacksFetchedAt time.Time
+
+	// cookieLock orders saving updated cookies against clearing or replacing them
+	cookieLock sync.Mutex
 }
 
 var _ bridgev2.NetworkAPI = &GMClient{}
@@ -339,7 +342,9 @@ func (gc *GMClient) LogoutRemote(ctx context.Context) {
 		}
 	}
 	gc.Disconnect()
+	gc.cookieLock.Lock()
 	gc.Meta.Session = nil
+	gc.cookieLock.Unlock()
 	gc.Client = nil
 }
 

@@ -151,6 +151,8 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 				log.Err(err).Msg("Failed to update session in database")
 			}
 		}()
+	case *events.CookiesUpdated:
+		go gc.saveCookies(ctx)
 	case *gmproto.Conversation:
 		gc.chatInfoCache.Set(evt.ConversationID, evt)
 		if gc.noDataReceivedRecently {
@@ -616,9 +618,25 @@ func isWorkspaceEmail(email string) bool {
 	return ok && domain != "gmail.com" && domain != "googlemail.com"
 }
 
+func (gc *GMClient) saveCookies(ctx context.Context) {
+	gc.cookieLock.Lock()
+	defer gc.cookieLock.Unlock()
+	if sess, cli := gc.Meta.Session, gc.Client; sess == nil || !sess.HasCookies() || cli == nil || cli.AuthData != sess {
+		zerolog.Ctx(ctx).Debug().Msg("Not saving updated cookies of a client that is no longer active")
+		return
+	}
+	if err := gc.UserLogin.Save(ctx); err != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to save updated cookies")
+	} else {
+		zerolog.Ctx(ctx).Debug().Msg("Saved updated cookies")
+	}
+}
+
 func (gc *GMClient) invalidateSession(ctx context.Context, state status.BridgeState, deletePairing, deleteCookies bool) {
+	gc.cookieLock.Lock()
 	sess := gc.Meta.Session
 	if sess == nil {
+		gc.cookieLock.Unlock()
 		zerolog.Ctx(ctx).Debug().Msg("Session already cleared, not invalidating")
 		return
 	}
@@ -632,6 +650,7 @@ func (gc *GMClient) invalidateSession(ctx context.Context, state status.BridgeSt
 		panic(fmt.Errorf("invalid invalidateSession call with both deletePairing and deleteCookies set to false"))
 	}
 	err := gc.UserLogin.Save(ctx)
+	gc.cookieLock.Unlock()
 	if err != nil {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to save user login after invalidating session")
 	}

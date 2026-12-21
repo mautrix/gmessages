@@ -245,13 +245,12 @@ func init() {
 		"SAPISID":          ".google.com",
 		"__Secure-1PSIDTS": ".google.com",
 	}
-	requiredCookies := []string{"SID", "HSID", "OSID", "SSID", "APISID", "SAPISID"}
 	cookieFields := make([]bridgev2.LoginCookieField, len(cookies))
 	i := 0
 	for cookie, domain := range cookies {
 		cookieFields[i] = bridgev2.LoginCookieField{
 			ID:       cookie,
-			Required: slices.Contains(requiredCookies, cookie),
+			Required: slices.Contains(libgm.RequiredCookies, cookie),
 			Sources: []bridgev2.LoginCookieFieldSource{{
 				Type:         bridgev2.LoginCookieTypeCookie,
 				Name:         cookie,
@@ -374,6 +373,8 @@ func (gl *GoogleLoginProcess) doOverrideLogin(ctx context.Context, cookies map[s
 		return nil, nil
 	}
 	bgCtx := cli.Client.Logger.WithContext(gl.Main.br.BackgroundCtx)
+	cli.cookieLock.Lock()
+	defer cli.cookieLock.Unlock()
 	meta.Session.SetCookies(cookies)
 	zerolog.Ctx(ctx).Debug().Msg("Trying to re-authenticate existing pairing with new cookies")
 	err := cli.Client.FetchConfig(ctx)
