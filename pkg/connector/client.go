@@ -60,6 +60,7 @@ type GMClient struct {
 	Meta      *UserLoginMetadata
 
 	fullMediaRequests          *exsync.Set[fullMediaRequestKey]
+	pendingMediaReqs           *exsync.Set[fullMediaRequestKey]
 	directMediaRefreshes       singleflight.Group
 	directMediaRefreshWaiters  *exsync.Map[fullMediaRequestKey, chan *gmproto.MediaContent]
 	directMediaRefreshFailures *exsync.Map[fullMediaRequestKey, directMediaRefreshFailure]
@@ -139,6 +140,7 @@ func (gc *GMConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 		longPollingError:    errors.New("not connected"),
 		PhoneResponding:     true,
 		fullMediaRequests:   exsync.NewSet[fullMediaRequestKey](),
+		pendingMediaReqs:    exsync.NewSet[fullMediaRequestKey](),
 		conversationMeta:    make(map[string]*conversationMeta),
 		chatInfoCache:       exsync.NewMap[string, *gmproto.Conversation](),
 		chatInfoFetchFailed: exsync.NewMap[string, time.Time](),
