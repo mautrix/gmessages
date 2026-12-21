@@ -657,25 +657,31 @@ func (gc *GMClient) HandleMatrixMembership(ctx context.Context, msg *bridgev2.Ma
 	}
 	switch msg.Type {
 	case bridgev2.Leave:
-		return nil, gc.leaveRCSGroup(ctx, msg.Portal, convID)
+		return gc.leaveRCSGroup(ctx, msg.Portal, convID)
 	case bridgev2.Kick:
 		return nil, gc.removeRCSGroupParticipant(ctx, convID, msg.Target)
-	default:
+	case bridgev2.Invite:
 		return nil, gc.addRCSGroupParticipant(ctx, msg.Portal, convID, msg.Target)
+	default:
+		return nil, fmt.Errorf("impossible case") // the type is validated at the start
 	}
 }
 
-func (gc *GMClient) leaveRCSGroup(ctx context.Context, portal *bridgev2.Portal, convID string) error {
+func (gc *GMClient) leaveRCSGroup(ctx context.Context, portal *bridgev2.Portal, convID string) (*bridgev2.MatrixMembershipResult, error) {
 	resp, err := gc.Client.LeaveRCSGroup(ctx, &gmproto.LeaveRCSGroupRequest{
 		ConversationID: convID,
 		SIMPayload:     gc.GetSIM(portal).GetSIMData().GetSIMPayload(),
 	})
 	if err != nil {
-		return wrapSendError(err)
+		return nil, wrapSendError(err)
 	} else if !resp.GetSuccess() {
-		return ErrNonSuccessResponse
+		return nil, ErrNonSuccessResponse
 	}
-	return nil
+	return &bridgev2.MatrixMembershipResult{
+		// When using send state requests, don't commit the leave event to the room,
+		// because the chat isn't actually deleted yet
+		SkipStateEcho: true,
+	}, nil
 }
 
 func (gc *GMClient) removeRCSGroupParticipant(ctx context.Context, convID string, target bridgev2.GhostOrUserLogin) error {
