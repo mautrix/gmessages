@@ -258,6 +258,11 @@ func (c *Client) HandleRPCMsg(rawMsg *gmproto.IncomingRPCMessage) {
 			Bool("google_account", c.AuthData.IsGoogleAccount()).
 			Bool("mobile_matches", rawMsg.GetMobile().GetSourceID() == c.AuthData.Mobile.GetSourceID()).
 			Bool("browser_matches", rawMsg.GetBrowser().GetSourceID() == c.AuthData.Browser.GetSourceID()).
+			Str("timestamp", rawMsg.GetTimestamp()).
+			Uint64("start_execute", rawMsg.GetStartExecute()).
+			Time("dest_paired_at", c.AuthData.DestPairedAt).
+			Int("skip_count", c.skipCount).
+			Int32("hmac_failures", c.hmacFailures.Load()).
 			Msg("Failed to decode incoming RPC message")
 		c.sessionHandler.queueMessageAck(rawMsg.ResponseID)
 		if errors.Is(err, crypto.ErrHMACMismatch) {
