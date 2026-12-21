@@ -162,12 +162,13 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 		gc.syncConversation(ctx, evt, "event")
 	//case *gmproto.Message:
 	case *libgm.WrappedMessage:
-		if gc.noDataReceivedRecently {
+		if gc.pushThrottled.Load() && time.Since(gc.pushThrottleStarted) > pushThrottleDrainGrace {
+			gc.endPushThrottle(ctx, gc.lastDataReceived)
+		} else if gc.noDataReceivedRecently {
 			gc.resetPushStream()
 			gc.resyncAfterDataResume(ctx, gc.lastDataReceived)
 		}
 		gc.noDataReceivedRecently = false
-		gc.pushThrottled.Store(false)
 		gc.lastDataReceived = time.Now()
 		if evt.GetTimestamp() > gc.lastDataReceived.UnixMicro() {
 			gc.lastDataReceived = time.UnixMicro(evt.GetTimestamp())
@@ -368,7 +369,8 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 	becameInactive := false
 	// Don't reset last data received until a BROWSER_ACTIVE event if there hasn't been data recently,
 	// otherwise the resync won't have the right timestamp.
-	if !gc.noDataReceivedRecently {
+	prevLastDataReceived := gc.lastDataReceived
+	if !gc.noDataReceivedRecently && v.GetAlertType() != gmproto.AlertType_PUSH_THROTTLE_STARTED && v.GetAlertType() != gmproto.AlertType_PUSH_THROTTLE_ENDED {
 		gc.lastDataReceived = time.Now()
 	}
 	switch v.GetAlertType() {
@@ -458,11 +460,16 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 	case gmproto.AlertType_PUSH_THROTTLE_STARTED:
 		gc.resetPushStream()
 		gc.pushThrottled.Store(true)
+		gc.pushThrottleStarted = time.Now()
+		if gc.pushThrottleAnchor.IsZero() {
+			gc.pushThrottleAnchor = prevLastDataReceived
+		}
 		return
 	case gmproto.AlertType_PUSH_THROTTLE_ENDED:
-		gc.resetPushStream()
-		gc.pushThrottled.Store(false)
-		go gc.resyncChatsWithPendingSends(context.WithoutCancel(ctx))
+		if !gc.pushThrottled.Load() && !gc.lastPushThrottleEnd.IsZero() && time.Since(gc.lastPushThrottleEnd) < pushThrottleDrainGrace {
+			return
+		}
+		gc.endPushThrottle(ctx, prevLastDataReceived)
 		return
 	default:
 		return
