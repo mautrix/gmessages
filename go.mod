@@ -10,13 +10,13 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/rs/zerolog v1.35.1
 	github.com/stretchr/testify v1.12.0
-	go.mau.fi/util v0.12.0
+	go.mau.fi/util v0.12.1-0.20261216160501-f1666fa6a536
 	golang.org/x/crypto v0.62.0
 	golang.org/x/exp v0.0.0-20261214193729-c46b427933ef
 	golang.org/x/sync v0.25.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
-	maunium.net/go/mautrix v0.34.0
+	maunium.net/go/mautrix v0.34.1-0.20261221174311-7662dd0bd070
 )
 
 require (
