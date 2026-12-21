@@ -823,6 +823,11 @@ const MaxDelayForNewMessagePart = 24 * time.Hour
 func (m *MessageUpdateEvent) ConvertEdit(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, existing []*database.Message) (*bridgev2.ConvertedEdit, error) {
 	converted := m.g.ConvertGoogleMessage(ctx, portal, intent, m.WrappedMessage, len(existing) == 1)
 	if converted == nil || len(converted.Parts) == 0 {
+		if DBMessages(existing).HasPendingMedia() && hasUnsupportedRBMMedia(m.Message) {
+			return &bridgev2.ConvertedEdit{
+				DeletedParts: existing,
+			}, nil
+		}
 		return nil, fmt.Errorf("%w: didn't get converted parts for updated event", bridgev2.ErrIgnoringRemoteEvent)
 	}
 	existingPartMap := make(map[networkid.PartID]*database.Message)
@@ -1225,6 +1230,28 @@ func getTextPart(msg *gmproto.Message) (*bridgev2.ConvertedMessagePart, string) 
 	}, textHash
 }
 
+func isUnsupportedRBMMedia(media *gmproto.MediaContent) bool {
+	if media == nil || media.GetMediaID() != "" || media.GetThumbnailMediaID() != "" {
+		return false
+	}
+	switch media.GetMimeType() {
+	case "application/vnd.gsma.botmessage.v1.0+json",
+		"application/vnd.gsma.botsuggestion.response.v1.0+json":
+		return true
+	default:
+		return false
+	}
+}
+
+func hasUnsupportedRBMMedia(msg *gmproto.Message) bool {
+	for _, part := range msg.GetMessageInfo() {
+		if media, ok := part.GetData().(*gmproto.MessageInfo_MediaContent); ok && isUnsupportedRBMMedia(media.MediaContent) {
+			return true
+		}
+	}
+	return false
+}
+
 func hasLinkPreview(msg *gmproto.Message) bool {
 	preview := msg.GetLinkPreview()
 	return preview.GetURL() != "" && (preview.GetTitle() != "" || preview.GetDescription() != "")
@@ -1359,7 +1386,7 @@ func (dbm DBMessages) MessageWasEdited(new *gmproto.Message) (edited bool, chang
 			break
 		}
 		data, ok := part.Data.(*gmproto.MessageInfo_MediaContent)
-		if !ok {
+		if !ok || isUnsupportedRBMMedia(data.MediaContent) {
 			continue
 		}
 		subDict := zerolog.Dict()
@@ -1405,7 +1432,7 @@ func (dbm DBMessages) MessageWasEdited(new *gmproto.Message) (edited bool, chang
 func (m *MessageEvent) hasInProgressMedia() bool {
 	for _, part := range m.MessageInfo {
 		media, ok := part.GetData().(*gmproto.MessageInfo_MediaContent)
-		if ok && media.MediaContent.GetMediaID() == "" && media.MediaContent.GetThumbnailMediaID() == "" {
+		if ok && !isUnsupportedRBMMedia(media.MediaContent) && media.MediaContent.GetMediaID() == "" && media.MediaContent.GetThumbnailMediaID() == "" {
 			return true
 		}
 	}
@@ -1739,7 +1766,7 @@ func (gc *GMClient) ConvertGoogleMessage(ctx context.Context, portal *bridgev2.P
 	isFirstPart := textPart == nil
 	for _, part := range m.MessageInfo {
 		data, ok := part.GetData().(*gmproto.MessageInfo_MediaContent)
-		if !ok {
+		if !ok || isUnsupportedRBMMedia(data.MediaContent) {
 			continue
 		}
 		var content event.MessageEventContent
