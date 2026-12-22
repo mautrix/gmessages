@@ -15,6 +15,8 @@ type ClientReady struct {
 
 type AuthTokenRefreshed struct{}
 
+type CookiesUpdated struct{}
+
 type GaiaLoggedOut struct{}
 
 type NoDataReceived struct{}

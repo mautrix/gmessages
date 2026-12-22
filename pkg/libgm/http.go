@@ -87,7 +87,7 @@ func (c *Client) makeProtobufHTTPRequestFull(ctx context.Context, params protobu
 		if reqErr != nil {
 			return res, reqErr
 		}
-		c.AuthData.UpdateCookiesFromResponse(res)
+		c.updateCookies(res)
 		if params.LongPoll || res.StatusCode < 500 || attempt >= ServerErrorMaxAttempts {
 			return res, nil
 		}
@@ -104,6 +104,17 @@ func (c *Client) makeProtobufHTTPRequestFull(ctx context.Context, params protobu
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
+	}
+}
+
+func (c *Client) updateCookies(resp *http.Response) {
+	update := c.AuthData.UpdateCookiesFromResponse(resp)
+	if update.Rejected {
+		c.Logger.Debug().
+			Int("status_code", resp.StatusCode).
+			Msg("Not saving cookie changes from a redirected response or one that removed required cookies")
+	} else if update.Changed {
+		c.triggerEvent(&events.CookiesUpdated{})
 	}
 }
 

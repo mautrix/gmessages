@@ -13,6 +13,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -52,6 +53,9 @@ type AuthData struct {
 
 	Cookies     map[string]string `json:"cookies,omitempty"`
 	CookiesLock sync.RWMutex      `json:"-"`
+	// Marshaled instead of Cookies while the live cookies include changes from rejected
+	// responses, so that unrelated saves only persist accepted changes.
+	lastAcceptedCookies map[string]string
 }
 
 type marshalableAuthData AuthData
@@ -59,12 +63,19 @@ type marshalableAuthData AuthData
 func (ad *AuthData) MarshalJSON() ([]byte, error) {
 	ad.CookiesLock.RLock()
 	defer ad.CookiesLock.RUnlock()
+	if ad.lastAcceptedCookies != nil {
+		return json.Marshal(struct {
+			*marshalableAuthData
+			Cookies map[string]string `json:"cookies,omitempty"`
+		}{(*marshalableAuthData)(ad), ad.lastAcceptedCookies})
+	}
 	return json.Marshal((*marshalableAuthData)(ad))
 }
 
 func (ad *AuthData) SetCookies(cookies map[string]string) {
 	ad.CookiesLock.Lock()
 	ad.Cookies = cookies
+	ad.lastAcceptedCookies = nil
 	ad.CookiesLock.Unlock()
 }
 
@@ -103,15 +114,66 @@ func (ad *AuthData) AddCookiesToRequest(req *http.Request) {
 	}
 }
 
-func (ad *AuthData) UpdateCookiesFromResponse(resp *http.Response) {
+var RequiredCookies = []string{"SID", "HSID", "OSID", "SSID", "APISID", "SAPISID"}
+
+type CookieUpdate struct {
+	Changed  bool
+	Rejected bool
+}
+
+func (ad *AuthData) UpdateCookiesFromResponse(resp *http.Response) (update CookieUpdate) {
 	ad.CookiesLock.Lock()
 	defer ad.CookiesLock.Unlock()
-	if ad.Cookies == nil {
+	cookies := resp.Cookies()
+	if ad.Cookies == nil || len(cookies) == 0 {
 		return
 	}
-	for _, cookie := range resp.Cookies() {
-		ad.Cookies[cookie.Name] = cookie.Value
+	now := time.Now()
+	stored := ad.Cookies
+	if ad.lastAcceptedCookies != nil {
+		stored = ad.lastAcceptedCookies
 	}
+	newStored := applyCookies(stored, cookies, now)
+	redirected := resp.Request != nil && resp.Request.Response != nil
+	if redirected || removedRequiredCookie(stored, newStored) {
+		if newLive := applyCookies(ad.Cookies, cookies, now); !maps.Equal(ad.Cookies, newLive) {
+			ad.lastAcceptedCookies = stored
+			ad.Cookies = newLive
+			update.Rejected = true
+		}
+		return
+	}
+	update.Changed = !maps.Equal(stored, newStored)
+	if ad.lastAcceptedCookies == nil {
+		ad.Cookies = newStored
+		return
+	}
+	ad.Cookies = applyCookies(ad.Cookies, cookies, now)
+	ad.lastAcceptedCookies = newStored
+	if maps.Equal(ad.Cookies, newStored) {
+		ad.lastAcceptedCookies = nil
+	}
+	return
+}
+
+func applyCookies(cookies map[string]string, changes []*http.Cookie, now time.Time) map[string]string {
+	cookies = maps.Clone(cookies)
+	for _, cookie := range changes {
+		if cookie.MaxAge < 0 || (cookie.MaxAge == 0 && !cookie.Expires.IsZero() && !cookie.Expires.After(now)) {
+			delete(cookies, cookie.Name)
+		} else {
+			cookies[cookie.Name] = cookie.Value
+		}
+	}
+	return cookies
+}
+
+func removedRequiredCookie(before, after map[string]string) bool {
+	return slices.ContainsFunc(RequiredCookies, func(name string) bool {
+		_, hadCookie := before[name]
+		_, hasCookie := after[name]
+		return hadCookie && !hasCookie
+	})
 }
 
 func (ad *AuthData) HasCookies() bool {
@@ -460,7 +522,7 @@ func (c *Client) fetchConfig(ctx context.Context) (*gmproto.Config, error) {
 
 	resp, err := c.http.Do(req)
 	if resp != nil {
-		c.AuthData.UpdateCookiesFromResponse(resp)
+		c.updateCookies(resp)
 	}
 	config, err := typedHTTPResponse[*gmproto.Config](resp, err)
 	if err != nil {
