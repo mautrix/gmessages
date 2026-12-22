@@ -122,6 +122,7 @@ func (gc *GMClient) FetchMessages(ctx context.Context, params bridgev2.FetchMess
 		ApproxTotalCount: int(resp.TotalMessages),
 	}
 	var lastRawMsg *gmproto.Message
+	var reactionSyncMsgs []*gmproto.Message
 	for i, msg := range resp.Messages {
 		msgTS := time.UnixMicro(msg.Timestamp)
 		log := zerolog.Ctx(ctx).With().Str("message_id", msg.MessageID).Time("message_ts", msgTS).Logger()
@@ -130,16 +131,25 @@ func (gc *GMClient) FetchMessages(ctx context.Context, params bridgev2.FetchMess
 			continue
 		} else if anchorMsgID == msg.MessageID {
 			log.Debug().Str("anchor_message_id", anchorMsgID).Msg("Ignoring anchor message itself")
+			if params.Forward && params.AnchorMessage != nil {
+				reactionSyncMsgs = append(reactionSyncMsgs, msg)
+			}
 			continue
 		} else if params.Forward && msgTS.Before(anchorTS) && !mayResolvePendingSend(msg, msgTS) {
 			log.Debug().
 				Time("anchor_ts", anchorTS).
 				Str("anchor_message_id", anchorMsgID).
 				Msg("Ignoring message older than anchor message")
+			if len(msg.Reactions) > 0 {
+				reactionSyncMsgs = append(reactionSyncMsgs, msg)
+			}
 			continue
 		} else if latestMessageID != "" && latestMessageID == msg.MessageID && i == len(resp.Messages)-1 {
 			log.Debug().Msg("Ignoring latest message in backfill, it will be bridged as a live event")
 			continue
+		}
+		if params.Forward && params.AnchorMessage != nil && len(msg.Reactions) > 0 {
+			reactionSyncMsgs = append(reactionSyncMsgs, msg)
 		}
 		ctx := log.WithContext(ctx)
 		sender := gc.getEventSenderFromMessage(ctx, msg)
@@ -158,11 +168,12 @@ func (gc *GMClient) FetchMessages(ctx context.Context, params bridgev2.FetchMess
 			TxnID:       networkid.TransactionID(msg.TmpID),
 			Timestamp:   msgTS,
 			StreamOrder: msg.Timestamp,
-			Reactions:   (&ReactionSyncEvent{Message: msg, g: gc}).GetReactions().ToBackfill(),
+			Reactions:   (&ReactionSyncEvent{Message: msg, g: gc, ctx: ctx, convID: convID}).GetReactions().ToBackfill(),
 		}
 		fetchResp.Messages = append(fetchResp.Messages, backfillMsg)
 		lastRawMsg = msg
 	}
+	gc.syncBackfillReactions(ctx, params.Portal, convID, reactionSyncMsgs)
 	if len(fetchResp.Messages) == 0 {
 		return fetchResp, nil
 	}
@@ -186,4 +197,30 @@ func (gc *GMClient) FetchMessages(ctx context.Context, params bridgev2.FetchMess
 		}
 	}
 	return fetchResp, nil
+}
+
+func (gc *GMClient) syncBackfillReactions(ctx context.Context, portal *bridgev2.Portal, convID string, msgs []*gmproto.Message) {
+	if portal.MXID == "" || len(msgs) == 0 {
+		return
+	}
+	for _, msg := range msgs {
+		if ctx.Err() != nil {
+			return
+		}
+		if msg.MessageID == "" {
+			continue
+		}
+		existing, err := gc.Main.br.DB.Message.GetFirstPartByID(ctx, portal.Receiver, gc.MakeMessageID(msg.MessageID))
+		if err != nil {
+			zerolog.Ctx(ctx).Err(err).Str("message_id", msg.MessageID).Msg("Failed to check existing message for backfill reaction sync")
+			continue
+		} else if existing == nil || existing.HasFakeMXID() || existing.Room != portal.PortalKey ||
+			time.UnixMicro(msg.Timestamp).Sub(existing.Timestamp).Abs() > DeleteAndResendThreshold {
+			continue
+		}
+		evt := &ReactionSyncEvent{Message: msg, g: gc, ctx: ctx, convID: convID}
+		log := evt.AddLogContext(zerolog.Ctx(ctx).With().Str("subaction", "backfill reaction sync")).Logger()
+		//lint:ignore SA1019 -
+		portal.Internal().HandleRemoteReactionSync(log.WithContext(ctx), gc.UserLogin, evt)
+	}
 }
