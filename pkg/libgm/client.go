@@ -53,6 +53,9 @@ type AuthData struct {
 
 	Cookies     map[string]string `json:"cookies,omitempty"`
 	CookiesLock sync.RWMutex      `json:"-"`
+	// Marshaled instead of Cookies while the live cookies come from a rejected response,
+	// so that unrelated saves keep the last accepted values.
+	lastAcceptedCookies map[string]string
 }
 
 type marshalableAuthData AuthData
@@ -60,12 +63,19 @@ type marshalableAuthData AuthData
 func (ad *AuthData) MarshalJSON() ([]byte, error) {
 	ad.CookiesLock.RLock()
 	defer ad.CookiesLock.RUnlock()
+	if ad.lastAcceptedCookies != nil {
+		return json.Marshal(struct {
+			*marshalableAuthData
+			Cookies map[string]string `json:"cookies,omitempty"`
+		}{(*marshalableAuthData)(ad), ad.lastAcceptedCookies})
+	}
 	return json.Marshal((*marshalableAuthData)(ad))
 }
 
 func (ad *AuthData) SetCookies(cookies map[string]string) {
 	ad.CookiesLock.Lock()
 	ad.Cookies = cookies
+	ad.lastAcceptedCookies = nil
 	ad.CookiesLock.Unlock()
 }
 
@@ -107,31 +117,49 @@ func (ad *AuthData) AddCookiesToRequest(req *http.Request) {
 var RequiredCookies = []string{"SID", "HSID", "OSID", "SSID", "APISID", "SAPISID"}
 
 type CookieUpdate struct {
-	Changed         bool
-	RemovedRequired bool
+	Changed  bool
+	Rejected bool
 }
 
 func (ad *AuthData) UpdateCookiesFromResponse(resp *http.Response) (update CookieUpdate) {
 	ad.CookiesLock.Lock()
 	defer ad.CookiesLock.Unlock()
-	if ad.Cookies == nil {
+	cookies := resp.Cookies()
+	if ad.Cookies == nil || len(cookies) == 0 {
 		return
 	}
+	before := maps.Clone(ad.Cookies)
 	now := time.Now()
-	for _, cookie := range resp.Cookies() {
-		oldValue, existed := ad.Cookies[cookie.Name]
+	for _, cookie := range cookies {
 		if cookie.MaxAge < 0 || (cookie.MaxAge == 0 && !cookie.Expires.IsZero() && !cookie.Expires.After(now)) {
-			if existed {
-				delete(ad.Cookies, cookie.Name)
-				update.Changed = true
-				update.RemovedRequired = update.RemovedRequired || slices.Contains(RequiredCookies, cookie.Name)
-			}
-		} else if !existed || oldValue != cookie.Value {
+			delete(ad.Cookies, cookie.Name)
+		} else {
 			ad.Cookies[cookie.Name] = cookie.Value
-			update.Changed = true
 		}
 	}
+	if maps.Equal(before, ad.Cookies) {
+		return
+	}
+	if ad.lastAcceptedCookies != nil {
+		before = ad.lastAcceptedCookies
+	}
+	redirected := resp.Request != nil && resp.Request.Response != nil
+	if redirected || removedRequiredCookie(before, ad.Cookies) {
+		ad.lastAcceptedCookies = before
+		update.Rejected = true
+		return
+	}
+	ad.lastAcceptedCookies = nil
+	update.Changed = true
 	return
+}
+
+func removedRequiredCookie(before, after map[string]string) bool {
+	return slices.ContainsFunc(RequiredCookies, func(name string) bool {
+		_, hadCookie := before[name]
+		_, hasCookie := after[name]
+		return hadCookie && !hasCookie
+	})
 }
 
 func (ad *AuthData) HasCookies() bool {

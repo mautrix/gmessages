@@ -109,19 +109,13 @@ func (c *Client) makeProtobufHTTPRequestFull(ctx context.Context, params protobu
 
 func (c *Client) updateCookies(resp *http.Response) {
 	update := c.AuthData.UpdateCookiesFromResponse(resp)
-	if !update.Changed {
-		return
-	}
-	followedRedirect := resp.Request != nil && resp.Request.Response != nil
-	if update.RemovedRequired || followedRedirect {
+	if update.Rejected {
 		c.Logger.Debug().
 			Int("status_code", resp.StatusCode).
-			Bool("removed_required", update.RemovedRequired).
-			Bool("followed_redirect", followedRedirect).
-			Msg("Not reporting cookie changes from a response that removed required cookies or was redirected")
-		return
+			Msg("Not saving cookie changes from a redirected response or one that removed required cookies")
+	} else if update.Changed {
+		c.triggerEvent(&events.CookiesUpdated{})
 	}
-	c.triggerEvent(&events.CookiesUpdated{})
 }
 
 func SAPISIDHash(origin, sapisid string) string {
