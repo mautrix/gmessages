@@ -473,6 +473,14 @@ func (c *Client) StartGaiaPairing(ctx, bgCtx context.Context, token *BotGuardTok
 	longPollConnectWait.Add(1)
 	go c.doLongPoll(bgCtx, false, false, longPollConnectWait.Done)
 	longPollConnectWait.Wait()
+	c.sessionHandler.startAckInterval()
+	started := false
+	defer func() {
+		c.flushPairingAcks(bgCtx)
+		if !started {
+			c.sessionHandler.stopAckInterval()
+		}
+	}()
 	ps := NewPairingSession(*destRegDev)
 	clientInit, _, err := ps.PreparePayloads()
 	if err != nil {
@@ -509,6 +517,7 @@ func (c *Client) StartGaiaPairing(ctx, bgCtx context.Context, token *BotGuardTok
 		}
 		return "", nil, fmt.Errorf("error processing server init: %w", err)
 	}
+	started = true
 	return pairingEmoji, ps, nil
 }
 
@@ -516,6 +525,7 @@ func (c *Client) FinishGaiaPairing(ctx context.Context, ps *PairingSession) (str
 	if c == nil {
 		return "", ErrClientIsNil
 	}
+	defer c.flushPairingAcks(ctx)
 	finishResp, err := c.sendGaiaPairingMessage(ctx, ps, gmproto.ActionType_CREATE_GAIA_PAIRING_CLIENT_FINISHED, ps.FinishPayload)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
@@ -652,7 +662,7 @@ func (c *Client) sendGaiaPairingMessage(ctx context.Context, sess *PairingSessio
 		reqContainer.ProposedVerificationCodeVersion = 1
 		reqContainer.ProposedKeyDerivationVersion = 1
 	}
-	respCh, err := c.sessionHandler.sendAsyncMessage(ctx, SendMessageParams{
+	respCh, requestID, err := c.sessionHandler.sendAsyncMessageWithID(ctx, SendMessageParams{
 		Action:      action,
 		Data:        reqContainer,
 		DontEncrypt: true,
@@ -674,6 +684,7 @@ func (c *Client) sendGaiaPairingMessage(ctx context.Context, sess *PairingSessio
 		}
 		return &respDat, nil
 	case <-ctx.Done():
+		c.sessionHandler.cancelResponse(requestID, respCh)
 		return nil, ctx.Err()
 	}
 }
@@ -685,4 +696,21 @@ func (c *Client) UnpairGaia(ctx context.Context) error {
 			PairingAttemptID: c.AuthData.PairingID.String(),
 		},
 	})
+}
+
+const pairingAckFlushTimeout = 5 * time.Second
+
+func (c *Client) flushPairingAcks(ctx context.Context) {
+	if c == nil {
+		return
+	}
+	if ctx == nil || ctx.Err() != nil {
+		if !c.IsConnected() {
+			return
+		}
+		ctx = context.Background()
+	}
+	ackCtx, cancel := context.WithTimeout(c.Logger.WithContext(ctx), pairingAckFlushTimeout)
+	defer cancel()
+	c.sessionHandler.sendAckRequestContext(ackCtx)
 }
