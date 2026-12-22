@@ -2967,8 +2967,10 @@ func (x *RegisterRefreshRequest_MoreParameters) GetPushReg() *RegisterRefreshReq
 
 type RegisterRefreshRequest_Parameters struct {
 	state          protoimpl.MessageState                 `protogen:"open.v1"`
+	DeviceID       *SignInGaiaRequest_Inner_DeviceID      `protobuf:"bytes,1,opt,name=deviceID,proto3" json:"deviceID,omitempty"`
 	EmptyArr       *EmptyArr                              `protobuf:"bytes,9,opt,name=emptyArr,proto3,oneof" json:"emptyArr,omitempty"`
 	MoreParameters *RegisterRefreshRequest_MoreParameters `protobuf:"bytes,23,opt,name=moreParameters,proto3,oneof" json:"moreParameters,omitempty"`
+	BotGuardToken  *BotGuardToken                         `protobuf:"bytes,39,opt,name=botGuardToken,proto3" json:"botGuardToken,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -3003,6 +3005,13 @@ func (*RegisterRefreshRequest_Parameters) Descriptor() ([]byte, []int) {
 	return file_authentication_proto_rawDescGZIP(), []int{15, 2}
 }
 
+func (x *RegisterRefreshRequest_Parameters) GetDeviceID() *SignInGaiaRequest_Inner_DeviceID {
+	if x != nil {
+		return x.DeviceID
+	}
+	return nil
+}
+
 func (x *RegisterRefreshRequest_Parameters) GetEmptyArr() *EmptyArr {
 	if x != nil {
 		return x.EmptyArr
@@ -3013,6 +3022,13 @@ func (x *RegisterRefreshRequest_Parameters) GetEmptyArr() *EmptyArr {
 func (x *RegisterRefreshRequest_Parameters) GetMoreParameters() *RegisterRefreshRequest_MoreParameters {
 	if x != nil {
 		return x.MoreParameters
+	}
+	return nil
+}
+
+func (x *RegisterRefreshRequest_Parameters) GetBotGuardToken() *BotGuardToken {
+	if x != nil {
+		return x.BotGuardToken
 	}
 	return nil
 }
@@ -3240,7 +3256,7 @@ const file_authentication_proto_rawDesc = "" +
 	"\x19RevokeRelayPairingRequest\x12=\n" +
 	"\vauthMessage\x18\x01 \x01(\v2\x1b.authentication.AuthMessageR\vauthMessage\x120\n" +
 	"\abrowser\x18\x02 \x01(\v2\x16.authentication.DeviceR\abrowser\"\x1c\n" +
-	"\x1aRevokeRelayPairingResponse\"\xfb\x05\n" +
+	"\x1aRevokeRelayPairingResponse\"\x8e\a\n" +
 	"\x16RegisterRefreshRequest\x12=\n" +
 	"\vmessageAuth\x18\x01 \x01(\v2\x1b.authentication.AuthMessageR\vmessageAuth\x12D\n" +
 	"\x11currBrowserDevice\x18\x02 \x01(\v2\x16.authentication.DeviceR\x11currBrowserDevice\x12$\n" +
@@ -3257,11 +3273,13 @@ const file_authentication_proto_rawDesc = "" +
 	"\x04auth\x18\x04 \x01(\tR\x04auth\x1ay\n" +
 	"\x0eMoreParameters\x12\x14\n" +
 	"\x05three\x18\x01 \x01(\x05R\x05three\x12Q\n" +
-	"\apushReg\x18f \x01(\v27.authentication.RegisterRefreshRequest.PushRegistrationR\apushReg\x1a\xc1\x01\n" +
+	"\apushReg\x18f \x01(\v27.authentication.RegisterRefreshRequest.PushRegistrationR\apushReg\x1a\xd4\x02\n" +
 	"\n" +
-	"Parameters\x12/\n" +
+	"Parameters\x12L\n" +
+	"\bdeviceID\x18\x01 \x01(\v20.authentication.SignInGaiaRequest.Inner.DeviceIDR\bdeviceID\x12/\n" +
 	"\bemptyArr\x18\t \x01(\v2\x0e.util.EmptyArrH\x00R\bemptyArr\x88\x01\x01\x12b\n" +
-	"\x0emoreParameters\x18\x17 \x01(\v25.authentication.RegisterRefreshRequest.MoreParametersH\x01R\x0emoreParameters\x88\x01\x01B\v\n" +
+	"\x0emoreParameters\x18\x17 \x01(\v25.authentication.RegisterRefreshRequest.MoreParametersH\x01R\x0emoreParameters\x88\x01\x01\x12C\n" +
+	"\rbotGuardToken\x18' \x01(\v2\x1d.authentication.BotGuardTokenR\rbotGuardTokenB\v\n" +
 	"\t_emptyArrB\x11\n" +
 	"\x0f_moreParameters\"R\n" +
 	"\x17RegisterRefreshResponse\x127\n" +
@@ -3505,14 +3523,16 @@ var file_authentication_proto_depIdxs = []int32{
 	43, // 45: authentication.RPCGaiaData.UnknownContainer.Item2.item1:type_name -> authentication.RPCGaiaData.UnknownContainer.Item2.Item1
 	44, // 46: authentication.RPCGaiaData.UnknownContainer.Item4.item8:type_name -> authentication.RPCGaiaData.UnknownContainer.Item4.Item8
 	45, // 47: authentication.RegisterRefreshRequest.MoreParameters.pushReg:type_name -> authentication.RegisterRefreshRequest.PushRegistration
-	50, // 48: authentication.RegisterRefreshRequest.Parameters.emptyArr:type_name -> util.EmptyArr
-	46, // 49: authentication.RegisterRefreshRequest.Parameters.moreParameters:type_name -> authentication.RegisterRefreshRequest.MoreParameters
-	49, // 50: authentication.ErrorResponse.ErrorClass.tachyonError:type_name -> authentication.ErrorResponse.TachyonError
-	51, // [51:51] is the sub-list for method output_type
-	51, // [51:51] is the sub-list for method input_type
-	51, // [51:51] is the sub-list for extension type_name
-	51, // [51:51] is the sub-list for extension extendee
-	0,  // [0:51] is the sub-list for field type_name
+	35, // 48: authentication.RegisterRefreshRequest.Parameters.deviceID:type_name -> authentication.SignInGaiaRequest.Inner.DeviceID
+	50, // 49: authentication.RegisterRefreshRequest.Parameters.emptyArr:type_name -> util.EmptyArr
+	46, // 50: authentication.RegisterRefreshRequest.Parameters.moreParameters:type_name -> authentication.RegisterRefreshRequest.MoreParameters
+	7,  // 51: authentication.RegisterRefreshRequest.Parameters.botGuardToken:type_name -> authentication.BotGuardToken
+	49, // 52: authentication.ErrorResponse.ErrorClass.tachyonError:type_name -> authentication.ErrorResponse.TachyonError
+	53, // [53:53] is the sub-list for method output_type
+	53, // [53:53] is the sub-list for method input_type
+	53, // [53:53] is the sub-list for extension type_name
+	53, // [53:53] is the sub-list for extension extendee
+	0,  // [0:53] is the sub-list for field type_name
 }
 
 func init() { file_authentication_proto_init() }

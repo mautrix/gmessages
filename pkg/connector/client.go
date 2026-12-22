@@ -323,6 +323,7 @@ func (gc *GMClient) NewClient() {
 			gc.Main.br.GetHTTPClientSettings(),
 		)
 		gc.Client.BrowserDetails = gc.Main.browserDetails
+		gc.Client.BotGuardMinter = gc.Main.botGuardMinter()
 		gc.Client.SetPingInterval(gc.Main.Config.PingInterval)
 		gc.Client.SetAlertTimeoutCount(gc.Main.Config.AlertTimeoutCount)
 		gc.Client.SetDataReceiveCheckInterval(gc.Main.Config.DataReceiveCheckInterval)
