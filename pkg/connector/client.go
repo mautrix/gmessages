@@ -299,6 +299,9 @@ func (gc *GMClient) Disconnect() {
 	if cli := gc.Client; cli != nil {
 		cli.Disconnect()
 	}
+	if stopQueue := gc.stopMessageQueue.Swap(nil); stopQueue != nil {
+		(*stopQueue)()
+	}
 }
 
 func (gc *GMClient) ResetClient() {
