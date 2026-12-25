@@ -112,6 +112,8 @@ func (gc *GMClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.Matri
 			msgStatus = msgStatus.WithStatus(event.MessageStatusFail)
 		} else if resp.Status == gmproto.SendMessageResponse_FAILURE_2 && gc.phoneHasNoSIM.Load() {
 			msgStatus = msgStatus.WithMessage(NoSIMMessage)
+		} else if resp.Status == gmproto.SendMessageResponse_FAILURE_3 && gc.isRCSNotConnected(msg.Portal, req) {
+			msgStatus = msgStatus.WithMessage(RCSNotConnectedMessage)
 		}
 		return nil, msgStatus
 	}
@@ -128,6 +130,16 @@ func isTransientSendFailure(status gmproto.SendMessageResponse_Status) bool {
 	default:
 		return false
 	}
+}
+
+func (gc *GMClient) isRCSNotConnected(portal *bridgev2.Portal, req *gmproto.SendMessageRequest) bool {
+	portalMeta := portal.Metadata.(*PortalMetadata)
+	isRCSGroup := portal.RoomType != database.RoomTypeDM && portalMeta.Type == gmproto.ConversationType_RCS
+	if !isRCSGroup && !req.GetForceRCS() {
+		return false
+	}
+	sim := gc.GetSIM(portal)
+	return sim != nil && sim.GetSIMData().GetInt1() != -1 && !sim.GetRCSChats().GetEnabled()
 }
 
 func (gc *GMClient) handleRemoteEcho(rawEvt bridgev2.RemoteMessage, dbMessage *database.Message) (saveMessage bool, statusErr error) {

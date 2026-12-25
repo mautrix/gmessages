@@ -25,6 +25,7 @@ const PhoneRejectedRelinkMessage = "Google Messages on your phone rejected the r
 const NoSIMMessage = "Google Messages on your phone isn't reporting a SIM card. If you moved your SIM to another phone, re-link the connection from that phone."
 const NotDefaultSMSAppMessage = "Google Messages isn't set as the default SMS app on your phone, which can stop SMS and MMS from sending. Set Google Messages as the default SMS app, then try again."
 const MMSTooLargeMessage = "This MMS didn't send. The attachment is probably too large for your carrier's MMS limit, so try a smaller file or send a link instead."
+const RCSNotConnectedMessage = "RCS isn't connected on your phone. Open Google Messages on your phone, check Messages settings > RCS chats, and try again once it shows Connected."
 
 const (
 	GMListenError               status.BridgeStateErrorCode = "gm-listen-error"
