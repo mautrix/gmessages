@@ -319,17 +319,15 @@ func (gc *GMClient) startPushThrottle(ctx context.Context, anchor time.Time) {
 	gc.resetPushStream()
 	gc.pushThrottled.Store(true)
 	gc.pushThrottleStarted = time.Now()
-	if gc.pushThrottleAnchor.IsZero() {
-		gc.pushThrottleAnchor = anchor
-	}
+	gc.pushThrottleAnchor.CompareAndSwap(nil, &anchor)
 	pollCtx, cancel := context.WithTimeout(ctx, throttledPollMaxDuration)
 	if prevCancel := gc.stopThrottledPoll.Swap(&cancel); prevCancel != nil {
 		(*prevCancel)()
 	}
-	go gc.pollWhileThrottled(pollCtx, gc.pushThrottleAnchor)
+	go gc.pollWhileThrottled(pollCtx)
 }
 
-func (gc *GMClient) pollWhileThrottled(ctx context.Context, since time.Time) {
+func (gc *GMClient) pollWhileThrottled(ctx context.Context) {
 	ticker := time.NewTicker(throttledPollInterval)
 	defer ticker.Stop()
 	for tick := 1; ; tick++ {
@@ -346,15 +344,16 @@ func (gc *GMClient) pollWhileThrottled(ctx context.Context, since time.Time) {
 		done := make(chan struct{})
 		gc.runInMessageOrder(func() {
 			defer close(done)
-			if ctx.Err() != nil {
+			anchor := gc.pushThrottleAnchor.Load()
+			if ctx.Err() != nil || anchor == nil {
 				return
 			}
 			zerolog.Ctx(ctx).Debug().
-				Time("last_data_received", since).
+				Time("last_data_received", *anchor).
 				Msg("Pushes are throttled, polling for missed events")
-			newestMessageTS, _ := gc.syncConversations(context.WithoutCancel(ctx), since, true, true)
-			if newestMessageTS.After(since) && len(gc.pendingSendChats()) == 0 {
-				since = newestMessageTS
+			newestMessageTS, _ := gc.syncConversations(context.WithoutCancel(ctx), *anchor, true, true)
+			if newestMessageTS.After(*anchor) && len(gc.pendingSendChats()) == 0 {
+				gc.pushThrottleAnchor.CompareAndSwap(anchor, &newestMessageTS)
 			}
 		})
 		select {
@@ -372,13 +371,12 @@ func (gc *GMClient) endPushThrottle(ctx context.Context, fallbackAnchor time.Tim
 	gc.resetPushStream()
 	gc.pushThrottled.Store(false)
 	gc.lastPushThrottleEnd = time.Now()
-	anchor := gc.pushThrottleAnchor
-	if anchor.IsZero() || (!fallbackAnchor.IsZero() && fallbackAnchor.Before(anchor)) {
-		anchor = fallbackAnchor
+	anchor := gc.pushThrottleAnchor.Swap(nil)
+	if anchor == nil || (!fallbackAnchor.IsZero() && fallbackAnchor.Before(*anchor)) {
+		anchor = &fallbackAnchor
 	}
 	gc.pushThrottleStarted = time.Time{}
-	gc.pushThrottleAnchor = time.Time{}
-	gc.resyncAfterPushThrottle(ctx, anchor)
+	gc.resyncAfterPushThrottle(ctx, *anchor)
 	go gc.resyncChatsWithPendingSends(context.WithoutCancel(ctx))
 }
 

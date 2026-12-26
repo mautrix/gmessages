@@ -81,7 +81,7 @@ type GMClient struct {
 	syncingMobileDatabase    atomic.Bool
 	pushThrottled            atomic.Bool
 	pushThrottleStarted      time.Time
-	pushThrottleAnchor       time.Time
+	pushThrottleAnchor       atomic.Pointer[time.Time]
 	lastPushThrottleEnd      time.Time
 	lastUserActivity         atomic.Int64
 	pendingSendResyncPending atomic.Bool
@@ -188,7 +188,7 @@ func (gc *GMClient) Connect(ctx context.Context) {
 	gc.resetPushStream()
 	gc.pushThrottled.Store(false)
 	gc.pushThrottleStarted = time.Time{}
-	gc.pushThrottleAnchor = time.Time{}
+	gc.pushThrottleAnchor.Store(nil)
 	gc.lastPushThrottleEnd = time.Time{}
 	go gc.handleMessageQueue(ctx)
 	if gc.Client == nil {
