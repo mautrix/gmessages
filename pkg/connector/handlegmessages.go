@@ -372,7 +372,7 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 	// Don't reset last data received until a BROWSER_ACTIVE event if there hasn't been data recently,
 	// otherwise the resync won't have the right timestamp.
 	prevLastDataReceived := gc.lastDataReceived
-	if !gc.noDataReceivedRecently && v.GetAlertType() != gmproto.AlertType_PUSH_THROTTLE_STARTED && v.GetAlertType() != gmproto.AlertType_PUSH_THROTTLE_ENDED {
+	if !gc.noDataReceivedRecently && v.GetAlertType() != gmproto.AlertType_PUSH_THROTTLING && v.GetAlertType() != gmproto.AlertType_PUSH_THROTTLE_STARTED && v.GetAlertType() != gmproto.AlertType_PUSH_THROTTLE_ENDED {
 		gc.lastDataReceived = time.Now()
 	}
 	switch v.GetAlertType() {
@@ -403,7 +403,7 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 			gc.sessionID = newSessionID
 			lastDataReceived, minimalSync := gc.lastDataReceived, !sessionIDChanged && !wasInactive
 			gc.runInMessageOrder(func() {
-				gc.syncMissedEvents(ctx, lastDataReceived, minimalSync)
+				gc.syncMissedEvents(ctx, lastDataReceived, minimalSync, false)
 			})
 			//go gc.sendMarkdownBridgeAlert(ctx, false, "Connected to Google Messages")
 		} else {
@@ -459,13 +459,8 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 			//go gc.sendMarkdownBridgeAlert(ctx, false, "Phone battery restored")
 			gc.batteryLowAlertSent = time.Time{}
 		}
-	case gmproto.AlertType_PUSH_THROTTLE_STARTED:
-		gc.resetPushStream()
-		gc.pushThrottled.Store(true)
-		gc.pushThrottleStarted = time.Now()
-		if gc.pushThrottleAnchor.IsZero() {
-			gc.pushThrottleAnchor = prevLastDataReceived
-		}
+	case gmproto.AlertType_PUSH_THROTTLING, gmproto.AlertType_PUSH_THROTTLE_STARTED:
+		gc.startPushThrottle(ctx, prevLastDataReceived)
 		return
 	case gmproto.AlertType_PUSH_THROTTLE_ENDED:
 		if !gc.pushThrottled.Load() && !gc.lastPushThrottleEnd.IsZero() && time.Since(gc.lastPushThrottleEnd) < pushThrottleDrainGrace {
