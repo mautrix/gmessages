@@ -301,7 +301,7 @@ func (gc *GMClient) resyncAfterDataResume(ctx context.Context, lastDataReceived 
 		zerolog.Ctx(ctx).Debug().
 			Time("last_data_received", lastDataReceived).
 			Msg("Data resumed after quiet period, checking for missed events")
-		gc.syncMissedEvents(ctx, lastDataReceived, true)
+		gc.syncMissedEvents(ctx, lastDataReceived, true, false)
 	})
 }
 
@@ -327,12 +327,12 @@ func (gc *GMClient) resyncAfterPushThrottle(ctx context.Context, anchor time.Tim
 		zerolog.Ctx(ctx).Debug().
 			Time("last_data_received", anchor).
 			Msg("Push throttling ended, checking for missed events")
-		gc.syncMissedEvents(ctx, anchor, true)
+		gc.syncMissedEvents(ctx, anchor, true, true)
 	})
 }
 
-func (gc *GMClient) syncMissedEvents(ctx context.Context, lastDataReceived time.Time, minimalSync bool) {
-	if _, err := gc.syncConversations(ctx, lastDataReceived, minimalSync, minimalSync); err != nil && !lastDataReceived.IsZero() {
+func (gc *GMClient) syncMissedEvents(ctx context.Context, lastDataReceived time.Time, minimalSync, onlyMissed bool) {
+	if _, err := gc.syncConversations(ctx, lastDataReceived, minimalSync, onlyMissed); err != nil && !lastDataReceived.IsZero() {
 		gc.noDataReceivedRecently = true
 		gc.lastDataReceived = lastDataReceived
 	}

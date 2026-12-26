@@ -403,7 +403,7 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 			gc.sessionID = newSessionID
 			lastDataReceived, minimalSync := gc.lastDataReceived, !sessionIDChanged && !wasInactive
 			gc.runInMessageOrder(func() {
-				gc.syncMissedEvents(ctx, lastDataReceived, minimalSync)
+				gc.syncMissedEvents(ctx, lastDataReceived, minimalSync, false)
 			})
 			//go gc.sendMarkdownBridgeAlert(ctx, false, "Connected to Google Messages")
 		} else {
