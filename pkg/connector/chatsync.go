@@ -171,11 +171,11 @@ func listConversationsSince(ctx context.Context, list listConversationsFunc, fol
 	return convs, nil
 }
 
-func (gc *GMClient) SyncConversations(ctx context.Context, lastDataReceived time.Time, minimalSync bool) (foundGap bool, err error) {
+func (gc *GMClient) SyncConversations(ctx context.Context, lastDataReceived time.Time, minimalSync bool) (newestMessageTS time.Time, err error) {
 	return gc.syncConversations(ctx, lastDataReceived, minimalSync, false)
 }
 
-func (gc *GMClient) syncConversations(ctx context.Context, lastDataReceived time.Time, minimalSync, onlyMissed bool) (foundGap bool, err error) {
+func (gc *GMClient) syncConversations(ctx context.Context, lastDataReceived time.Time, minimalSync, onlyMissed bool) (newestMessageTS time.Time, err error) {
 	defer func() {
 		if v := recover(); v != nil {
 			zerolog.Ctx(ctx).
@@ -196,13 +196,13 @@ func (gc *GMClient) syncConversations(ctx context.Context, lastDataReceived time
 	}
 	if err != nil {
 		log.Err(err).Msg("Failed to get conversation list")
-		return false, err
+		return time.Time{}, err
 	}
 	if !onlyMissed {
 		gc.lastConversationList.Store(time.Now().UnixMilli())
 	}
 	log.Info().Int("count", len(convs)).Msg("Syncing conversations")
-	var newestMessageTS time.Time
+	var foundGap bool
 	if !lastDataReceived.IsZero() {
 		for _, conv := range convs {
 			lastMessageTS := time.UnixMicro(conv.GetLastMessageTimestamp())
@@ -305,7 +305,70 @@ func (gc *GMClient) resyncAfterDataResume(ctx context.Context, lastDataReceived 
 	})
 }
 
+const (
+	throttledPollInterval     = 10 * time.Second
+	throttledPollIdleInterval = 1 * time.Minute
+	throttledPollIdleAfter    = 2 * time.Minute
+	throttledPollMaxDuration  = 20 * time.Minute
+)
+
+func (gc *GMClient) startPushThrottle(ctx context.Context, anchor time.Time) {
+	if anchor.IsZero() {
+		anchor = time.Now()
+	}
+	gc.resetPushStream()
+	gc.pushThrottled.Store(true)
+	gc.pushThrottleStarted = time.Now()
+	if gc.pushThrottleAnchor.IsZero() {
+		gc.pushThrottleAnchor = anchor
+	}
+	pollCtx, cancel := context.WithTimeout(ctx, throttledPollMaxDuration)
+	if prevCancel := gc.stopThrottledPoll.Swap(&cancel); prevCancel != nil {
+		(*prevCancel)()
+	}
+	go gc.pollWhileThrottled(pollCtx, gc.pushThrottleAnchor)
+}
+
+func (gc *GMClient) pollWhileThrottled(ctx context.Context, since time.Time) {
+	ticker := time.NewTicker(throttledPollInterval)
+	defer ticker.Stop()
+	for tick := 1; ; tick++ {
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return
+		}
+		idle := time.Since(time.UnixMilli(gc.lastUserActivity.Load())) > throttledPollIdleAfter
+		if gc.Client == nil || !gc.ready || !gc.PhoneResponding || gc.browserInactiveType != "" ||
+			(idle && tick%int(throttledPollIdleInterval/throttledPollInterval) != 0) {
+			continue
+		}
+		done := make(chan struct{})
+		gc.runInMessageOrder(func() {
+			defer close(done)
+			if ctx.Err() != nil {
+				return
+			}
+			zerolog.Ctx(ctx).Debug().
+				Time("last_data_received", since).
+				Msg("Pushes are throttled, polling for missed events")
+			newestMessageTS, _ := gc.syncConversations(context.WithoutCancel(ctx), since, true, true)
+			if newestMessageTS.After(since) && len(gc.pendingSendChats()) == 0 {
+				since = newestMessageTS
+			}
+		})
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
 func (gc *GMClient) endPushThrottle(ctx context.Context, fallbackAnchor time.Time) {
+	if cancel := gc.stopThrottledPoll.Swap(nil); cancel != nil {
+		(*cancel)()
+	}
 	gc.resetPushStream()
 	gc.pushThrottled.Store(false)
 	gc.lastPushThrottleEnd = time.Now()
@@ -369,6 +432,17 @@ func (gc *GMClient) untrackPendingSend(txnID networkid.TransactionID) {
 	gc.pendingSendsLock.Lock()
 	defer gc.pendingSendsLock.Unlock()
 	delete(gc.pendingSends, txnID)
+}
+
+func (gc *GMClient) isSendInProgress(msg *gmproto.Message) bool {
+	status := msg.GetMessageStatus().GetStatus()
+	if isSuccessfullySentStatus(status) || getFailMessage(status) != "" {
+		return false
+	}
+	gc.pendingSendsLock.Lock()
+	defer gc.pendingSendsLock.Unlock()
+	_, pending := gc.pendingSends[networkid.TransactionID(msg.GetTmpID())]
+	return pending
 }
 
 func (gc *GMClient) pendingSendChats() map[string]struct{} {
@@ -479,7 +553,7 @@ func (gc *GMClient) recoverReceiveStall(ctx context.Context) {
 		if anchor.IsZero() {
 			return
 		}
-		if foundGap, _ := gc.SyncConversations(ctx, anchor, true); !foundGap {
+		if newestMessageTS, _ := gc.SyncConversations(ctx, anchor, true); !newestMessageTS.After(anchor) {
 			log.Debug().Int("attempt", attempt).Msg("No receive stall detected")
 			return
 		}

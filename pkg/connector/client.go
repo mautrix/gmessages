@@ -83,6 +83,7 @@ type GMClient struct {
 	pushThrottleStarted      time.Time
 	pushThrottleAnchor       time.Time
 	lastPushThrottleEnd      time.Time
+	lastUserActivity         atomic.Int64
 	pendingSendResyncPending atomic.Bool
 	phoneHasNoSIM            atomic.Bool
 	stallRecoveryRunning     atomic.Bool
@@ -109,9 +110,10 @@ type GMClient struct {
 	pendingSends     map[networkid.TransactionID]pendingSend
 	pendingSendsLock sync.Mutex
 
-	messageQueue     chan func()
-	stopMessageQueue atomic.Pointer[context.CancelFunc]
-	stopChatListSync atomic.Pointer[context.CancelFunc]
+	messageQueue      chan func()
+	stopMessageQueue  atomic.Pointer[context.CancelFunc]
+	stopChatListSync  atomic.Pointer[context.CancelFunc]
+	stopThrottledPoll atomic.Pointer[context.CancelFunc]
 
 	contactsFetchLock  sync.Mutex
 	contactsFetch      *contactFetch
@@ -294,6 +296,9 @@ func (gc *GMClient) Disconnect() {
 	gc.browserInactiveType = ""
 	gc.pushThrottled.Store(false)
 	if cancel := gc.stopChatListSync.Swap(nil); cancel != nil {
+		(*cancel)()
+	}
+	if cancel := gc.stopThrottledPoll.Swap(nil); cancel != nil {
 		(*cancel)()
 	}
 	gc.lastAggressiveSetActive.Store(0)
