@@ -1721,8 +1721,12 @@ func (m *MessageEvent) HandleExisting(ctx context.Context, portal *bridgev2.Port
 
 	}
 	if !doMessageResync && isSuccessfullySentStatus(newStatus) {
-		for _, part := range dbm {
-			part.Metadata.(*MessageMetadata).Type = newStatus
+		if existingMeta.IsOutgoing {
+			existingMeta.Type = newStatus
+		} else {
+			for _, part := range dbm {
+				part.Metadata.(*MessageMetadata).Type = newStatus
+			}
 		}
 	}
 	result.SaveParts = true
