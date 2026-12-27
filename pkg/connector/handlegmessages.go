@@ -871,10 +871,12 @@ func (m *MessageUpdateEvent) ConvertEdit(ctx context.Context, portal *bridgev2.P
 	newMainMeta.MSSDeliverySent = prevMainMeta.MSSDeliverySent
 	newMainMeta.ReadReceiptSent = prevMainMeta.ReadReceiptSent
 
+	usedPartIDs := make(map[networkid.PartID]struct{}, len(converted.Parts))
 	var unmatchedParts []*bridgev2.ConvertedMessagePart
 	for _, part := range converted.Parts {
 		if existingPart, ok := existingPartMap[part.ID]; ok {
 			delete(existingPartMap, part.ID)
+			usedPartIDs[part.ID] = struct{}{}
 			modifiedParts = append(modifiedParts, m.makeEditPart(ctx, part, existingPart))
 		} else if m.chatIDChanged || time.Since(time.UnixMicro(m.Timestamp)) < MaxDelayForNewMessagePart {
 			newParts = append(newParts, part)
@@ -882,38 +884,84 @@ func (m *MessageUpdateEvent) ConvertEdit(ctx context.Context, portal *bridgev2.P
 			unmatchedParts = append(unmatchedParts, part)
 		}
 	}
-	for _, part := range unmatchedParts {
-		var existingPart *database.Message
+	if len(unmatchedParts) > 0 {
+		leftoverExisting := make([]*database.Message, 0, len(existingPartMap))
 		for _, msg := range existing {
 			if _, ok := existingPartMap[msg.PartID]; ok && msg.PartID != "" {
-				existingPart = msg
-				break
+				leftoverExisting = append(leftoverExisting, msg)
 			}
 		}
-		if existingPart == nil {
-			zerolog.Ctx(ctx).Warn().
-				Any("existing_parts", maps.Keys(existingPartMap)).
-				Str("part_id", string(part.ID)).
-				Int("existing_part_count", len(existing)).
-				Int("new_part_count", len(converted.Parts)).
-				Msg("Dropping message part in edit as old message doesn't have enough parts to edit")
-			continue
+		slices.SortFunc(leftoverExisting, func(a, b *database.Message) int {
+			return cmp.Compare(a.RowID, b.RowID)
+		})
+		seenIDs := make(map[networkid.PartID]struct{}, len(usedPartIDs)+len(unmatchedParts))
+		for id := range usedPartIDs {
+			seenIDs[id] = struct{}{}
 		}
-		delete(existingPartMap, existingPart.PartID)
-		newMeta := part.DBMetadata.(*MessageMetadata)
-		if newMeta.MediaPending || newMeta.MediaFailed {
+		paired := make([]*database.Message, len(unmatchedParts))
+		for i, part := range unmatchedParts {
+			if _, duplicate := seenIDs[part.ID]; duplicate {
+				continue
+			}
+			seenIDs[part.ID] = struct{}{}
+			newMeta := part.DBMetadata.(*MessageMetadata)
+			if newMeta.MediaID == "" {
+				continue
+			}
+			for _, msg := range leftoverExisting {
+				if _, ok := existingPartMap[msg.PartID]; !ok {
+					continue
+				}
+				oldMeta := msg.Metadata.(*MessageMetadata)
+				if oldMeta.MediaID == newMeta.MediaID || slices.Contains(oldMeta.MediaIDs, newMeta.MediaID) {
+					paired[i] = msg
+					delete(existingPartMap, msg.PartID)
+					break
+				}
+			}
+		}
+		for i, part := range unmatchedParts {
+			if _, duplicate := usedPartIDs[part.ID]; duplicate {
+				zerolog.Ctx(ctx).Warn().
+					Str("part_id", string(part.ID)).
+					Msg("Dropping duplicate message part ID in edit")
+				continue
+			}
+			existingPart := paired[i]
+			if existingPart == nil {
+				for _, msg := range leftoverExisting {
+					if _, ok := existingPartMap[msg.PartID]; ok {
+						existingPart = msg
+						delete(existingPartMap, msg.PartID)
+						break
+					}
+				}
+			}
+			if existingPart == nil {
+				zerolog.Ctx(ctx).Warn().
+					Any("existing_parts", maps.Keys(existingPartMap)).
+					Str("part_id", string(part.ID)).
+					Int("existing_part_count", len(existing)).
+					Int("new_part_count", len(converted.Parts)).
+					Msg("Dropping message part in edit as old message doesn't have enough parts to edit")
+				continue
+			}
+			newMeta := part.DBMetadata.(*MessageMetadata)
+			if newMeta.MediaPending || newMeta.MediaFailed {
+				zerolog.Ctx(ctx).Debug().
+					Str("old_part_id", string(existingPart.PartID)).
+					Str("new_part_id", string(part.ID)).
+					Msg("Keeping message part whose ID changed in edit as the new part is unavailable")
+				continue
+			}
 			zerolog.Ctx(ctx).Debug().
 				Str("old_part_id", string(existingPart.PartID)).
 				Str("new_part_id", string(part.ID)).
-				Msg("Keeping message part whose ID changed in edit as the new part is unavailable")
-			continue
+				Msg("Replacing message part whose ID changed in edit")
+			usedPartIDs[part.ID] = struct{}{}
+			existingPart.PartID = part.ID
+			modifiedParts = append(modifiedParts, m.makeEditPart(ctx, part, existingPart))
 		}
-		zerolog.Ctx(ctx).Debug().
-			Str("old_part_id", string(existingPart.PartID)).
-			Str("new_part_id", string(part.ID)).
-			Msg("Replacing message part whose ID changed in edit")
-		existingPart.PartID = part.ID
-		modifiedParts = append(modifiedParts, m.makeEditPart(ctx, part, existingPart))
 	}
 	converted.Parts = newParts
 	if len(newParts) == 0 {
