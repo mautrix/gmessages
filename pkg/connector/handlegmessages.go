@@ -1257,7 +1257,7 @@ func getTextPart(msg *gmproto.Message) (*bridgev2.ConvertedMessagePart, string) 
 }
 
 func isUnsupportedRBMMedia(media *gmproto.MediaContent) bool {
-	if media == nil || media.GetMediaID() != "" || media.GetThumbnailMediaID() != "" {
+	if media == nil {
 		return false
 	}
 	switch media.GetMimeType() {
@@ -1546,7 +1546,7 @@ func (m *MessageEvent) HandleExisting(ctx context.Context, portal *bridgev2.Port
 		if hasPendingMedia && isCompletedMessageStatus(newStatus) && time.Since(m.GetTimestamp()) < pendingMediaMaxAge {
 			for _, part := range m.MessageInfo {
 				media, ok := part.GetData().(*gmproto.MessageInfo_MediaContent)
-				if ok && media.MediaContent.GetMediaID() == "" && media.MediaContent.GetThumbnailMediaID() == "" {
+				if ok && !isUnsupportedRBMMedia(media.MediaContent) && media.MediaContent.GetMediaID() == "" && media.MediaContent.GetThumbnailMediaID() == "" {
 					m.g.schedulePendingMediaRequest(m.MessageID, part.GetActionMessageID())
 				}
 			}
