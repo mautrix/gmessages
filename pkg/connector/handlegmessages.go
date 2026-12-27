@@ -861,7 +861,9 @@ func (m *MessageUpdateEvent) ConvertEdit(ctx context.Context, portal *bridgev2.P
 		existingPartMap[msg.PartID] = msg
 	}
 	modifiedParts := make([]*bridgev2.ConvertedEditPart, 0, len(converted.Parts))
-	newParts := converted.Parts[:0]
+	var newParts []*bridgev2.ConvertedMessagePart
+	var unmatchedNewParts []*bridgev2.ConvertedMessagePart
+	usedPartIDs := make(map[networkid.PartID]bool, len(converted.Parts))
 
 	prevMainMeta := existing[0].Metadata.(*MessageMetadata)
 	newMainMeta := converted.Parts[0].DBMetadata.(*MessageMetadata)
@@ -871,36 +873,70 @@ func (m *MessageUpdateEvent) ConvertEdit(ctx context.Context, portal *bridgev2.P
 	newMainMeta.MSSDeliverySent = prevMainMeta.MSSDeliverySent
 	newMainMeta.ReadReceiptSent = prevMainMeta.ReadReceiptSent
 
+	addModifiedPart := func(part *bridgev2.ConvertedMessagePart, existingPart *database.Message) {
+		oldMeta := existingPart.Metadata.(*MessageMetadata)
+		newMeta := part.DBMetadata.(*MessageMetadata)
+		if m.g.Main.directMedia {
+			newMeta.inheritMediaIDs(oldMeta)
+		}
+		if !m.chatIDChanged && (newMeta.MediaPending || newMeta.MediaFailed) && oldMeta.MediaID != "" && !oldMeta.MediaPending && !oldMeta.MediaFailed && (oldMeta.TextHash == "" || oldMeta.TextHash == newMeta.TextHash) {
+			zerolog.Ctx(ctx).Debug().
+				Str("part_id", string(part.ID)).
+				Str("old_media_id", oldMeta.MediaID).
+				Str("new_media_id", newMeta.MediaID).
+				Msg("Not replacing already bridged media with unavailable update")
+			if !newMeta.MediaFailed {
+				newMeta.MediaID = oldMeta.MediaID
+				if m.g.Main.directMedia {
+					newMeta.MediaKey, newMeta.MediaMIME = oldMeta.MediaKey, oldMeta.MediaMIME
+					if oldMeta.MediaPartID != "" {
+						newMeta.MediaPartID = oldMeta.MediaPartID
+					}
+				}
+			}
+			newMeta.MediaPending = false
+			newMeta.MediaFailed = false
+			part.DontBridge = true
+		}
+		editPart := part.ToEditPart(existingPart)
+		if editPart.TopLevelExtra == nil {
+			editPart.TopLevelExtra = make(map[string]any)
+		}
+		editPart.TopLevelExtra["com.beeper.dont_render_edited"] = true
+		modifiedParts = append(modifiedParts, editPart)
+	}
+
 	for _, part := range converted.Parts {
 		if existingPart, ok := existingPartMap[part.ID]; ok {
 			delete(existingPartMap, part.ID)
-			oldMeta := existingPart.Metadata.(*MessageMetadata)
-			newMeta := part.DBMetadata.(*MessageMetadata)
-			if m.g.Main.directMedia {
-				newMeta.inheritMediaIDs(oldMeta)
-			}
-			if (newMeta.MediaPending || newMeta.MediaFailed) && oldMeta.MediaID != "" && !oldMeta.MediaPending && !oldMeta.MediaFailed && (oldMeta.TextHash == "" || oldMeta.TextHash == newMeta.TextHash) {
-				zerolog.Ctx(ctx).Debug().
-					Str("part_id", string(part.ID)).
-					Str("old_media_id", oldMeta.MediaID).
-					Str("new_media_id", newMeta.MediaID).
-					Msg("Not replacing already bridged media with unavailable update")
-				if !newMeta.MediaFailed {
-					newMeta.MediaID = oldMeta.MediaID
-					if m.g.Main.directMedia {
-						newMeta.MediaKey, newMeta.MediaMIME = oldMeta.MediaKey, oldMeta.MediaMIME
-					}
-				}
-				newMeta.MediaPending = false
-				newMeta.MediaFailed = false
-				part.DontBridge = true
-			}
-			editPart := part.ToEditPart(existingPart)
-			if editPart.TopLevelExtra == nil {
-				editPart.TopLevelExtra = make(map[string]any)
-			}
-			editPart.TopLevelExtra["com.beeper.dont_render_edited"] = true
-			modifiedParts = append(modifiedParts, editPart)
+			usedPartIDs[part.ID] = true
+			addModifiedPart(part, existingPart)
+		} else {
+			unmatchedNewParts = append(unmatchedNewParts, part)
+		}
+	}
+	var unmatchedPreSendParts []*database.Message
+	for _, msg := range existingPartMap {
+		if msg.PartID != "" && isOutgoingPreSendStatus(msg.Metadata.(*MessageMetadata).Type) {
+			unmatchedPreSendParts = append(unmatchedPreSendParts, msg)
+		}
+	}
+	slices.SortFunc(unmatchedPreSendParts, func(a, b *database.Message) int {
+		return cmp.Or(cmp.Compare(a.RowID, b.RowID), cmp.Compare(a.PartID, b.PartID))
+	})
+	for _, part := range unmatchedNewParts {
+		if part.ID != "" && !usedPartIDs[part.ID] && len(unmatchedPreSendParts) > 0 {
+			existingPart := unmatchedPreSendParts[0]
+			unmatchedPreSendParts = unmatchedPreSendParts[1:]
+			oldPartID := existingPart.PartID
+			delete(existingPartMap, oldPartID)
+			existingPart.PartID = part.ID
+			usedPartIDs[part.ID] = true
+			zerolog.Ctx(ctx).Debug().
+				Str("old_part_id", string(oldPartID)).
+				Str("new_part_id", string(part.ID)).
+				Msg("Re-keying pre-send message part in edit")
+			addModifiedPart(part, existingPart)
 		} else if m.chatIDChanged || time.Since(time.UnixMicro(m.Timestamp)) < MaxDelayForNewMessagePart {
 			newParts = append(newParts, part)
 		} else {
@@ -1492,6 +1528,13 @@ func (m *MessageEvent) HandleExisting(ctx context.Context, portal *bridgev2.Port
 		result.ContinueMessageHandling = true
 		return result, nil
 	}
+	if (isSuccessfullySentStatus(existingMeta.Type) || existingMeta.MSSSent) && isOutgoingPreSendStatus(newStatus) {
+		log.Debug().
+			Stringer("old_status", existingMeta.Type).
+			Stringer("new_status", newStatus).
+			Msg("Ignoring message status change as it's a downgrade")
+		return result, nil
+	}
 	reactionSyncEvt := &ReactionSyncEvent{Message: m.Message, g: m.g}
 	result.SubEvents = []bridgev2.RemoteEvent{reactionSyncEvt}
 	chatIDChanged := dbm[0].Room.ID != portal.ID
@@ -1508,11 +1551,15 @@ func (m *MessageEvent) HandleExisting(ctx context.Context, portal *bridgev2.Port
 	needsMSSFailureEvent := !existingMeta.MSSFailSent && !existingMeta.MSSSent && getFailMessage(newStatus) != ""
 	needsMSSDeliveryEvent := !existingMeta.MSSDeliverySent && portal.RoomType == database.RoomTypeDM && (newStatus == gmproto.MessageStatusType_OUTGOING_DELIVERED || newStatus == gmproto.MessageStatusType_OUTGOING_DISPLAYED)
 	needsReadReceipt := !existingMeta.ReadReceiptSent && portal.RoomType == database.RoomTypeDM && newStatus == gmproto.MessageStatusType_OUTGOING_DISPLAYED
+	var cachedMeta *gmproto.Conversation
 	needsGroupReadReceipt := portal.RoomType != database.RoomTypeDM &&
 		newStatus == gmproto.MessageStatusType_OUTGOING_DISPLAYED &&
 		m.GetMessageStatus().GetStatusText() != existingMeta.GlobalStatusText &&
 		strings.HasPrefix(m.GetMessageStatus().GetStatusText(), "Read by ")
-	needsSomeMSSEvent := needsMSSEvent || needsMSSFailureEvent || needsMSSDeliveryEvent || needsReadReceipt
+	if needsGroupReadReceipt {
+		cachedMeta, needsGroupReadReceipt = m.g.chatInfoCache.Get(m.ConversationID)
+	}
+	needsSomeMSSEvent := needsMSSEvent || needsMSSFailureEvent || needsMSSDeliveryEvent || needsReadReceipt || needsGroupReadReceipt
 	if existingMeta.Type == newStatus && !doMessageResync && !needsSomeMSSEvent {
 		logEvt := log.Debug().
 			Stringer("old_status", existingMeta.Type).
@@ -1648,7 +1695,7 @@ func (m *MessageEvent) HandleExisting(ctx context.Context, portal *bridgev2.Port
 			},
 			LastTarget: dbm[0].ID,
 		})
-	} else if cachedMeta, ok := m.g.chatInfoCache.Get(m.ConversationID); needsGroupReadReceipt && ok {
+	} else if needsGroupReadReceipt {
 		names := getNamesFromChatInfo(cachedMeta)
 		existingMeta.GlobalStatusText = m.GetMessageStatus().GetStatusText()
 		var newReadBy []string
@@ -1672,6 +1719,15 @@ func (m *MessageEvent) HandleExisting(ctx context.Context, portal *bridgev2.Port
 			})
 		}
 
+	}
+	if !doMessageResync && isSuccessfullySentStatus(newStatus) {
+		if existingMeta.IsOutgoing {
+			existingMeta.Type = newStatus
+		} else {
+			for _, part := range dbm {
+				part.Metadata.(*MessageMetadata).Type = newStatus
+			}
+		}
 	}
 	result.SaveParts = true
 	return result, nil
