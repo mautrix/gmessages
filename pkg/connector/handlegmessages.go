@@ -1492,6 +1492,13 @@ func (m *MessageEvent) HandleExisting(ctx context.Context, portal *bridgev2.Port
 		result.ContinueMessageHandling = true
 		return result, nil
 	}
+	if (isSuccessfullySentStatus(existingMeta.Type) || existingMeta.MSSSent) && isOutgoingPreSendStatus(newStatus) {
+		log.Debug().
+			Stringer("old_status", existingMeta.Type).
+			Stringer("new_status", newStatus).
+			Msg("Ignoring message status change as it's a downgrade")
+		return result, nil
+	}
 	reactionSyncEvt := &ReactionSyncEvent{Message: m.Message, g: m.g}
 	result.SubEvents = []bridgev2.RemoteEvent{reactionSyncEvt}
 	chatIDChanged := dbm[0].Room.ID != portal.ID
@@ -1508,11 +1515,15 @@ func (m *MessageEvent) HandleExisting(ctx context.Context, portal *bridgev2.Port
 	needsMSSFailureEvent := !existingMeta.MSSFailSent && !existingMeta.MSSSent && getFailMessage(newStatus) != ""
 	needsMSSDeliveryEvent := !existingMeta.MSSDeliverySent && portal.RoomType == database.RoomTypeDM && (newStatus == gmproto.MessageStatusType_OUTGOING_DELIVERED || newStatus == gmproto.MessageStatusType_OUTGOING_DISPLAYED)
 	needsReadReceipt := !existingMeta.ReadReceiptSent && portal.RoomType == database.RoomTypeDM && newStatus == gmproto.MessageStatusType_OUTGOING_DISPLAYED
+	var cachedMeta *gmproto.Conversation
 	needsGroupReadReceipt := portal.RoomType != database.RoomTypeDM &&
 		newStatus == gmproto.MessageStatusType_OUTGOING_DISPLAYED &&
 		m.GetMessageStatus().GetStatusText() != existingMeta.GlobalStatusText &&
 		strings.HasPrefix(m.GetMessageStatus().GetStatusText(), "Read by ")
-	needsSomeMSSEvent := needsMSSEvent || needsMSSFailureEvent || needsMSSDeliveryEvent || needsReadReceipt
+	if needsGroupReadReceipt {
+		cachedMeta, needsGroupReadReceipt = m.g.chatInfoCache.Get(m.ConversationID)
+	}
+	needsSomeMSSEvent := needsMSSEvent || needsMSSFailureEvent || needsMSSDeliveryEvent || needsReadReceipt || needsGroupReadReceipt
 	if existingMeta.Type == newStatus && !doMessageResync && !needsSomeMSSEvent {
 		logEvt := log.Debug().
 			Stringer("old_status", existingMeta.Type).
@@ -1648,7 +1659,7 @@ func (m *MessageEvent) HandleExisting(ctx context.Context, portal *bridgev2.Port
 			},
 			LastTarget: dbm[0].ID,
 		})
-	} else if cachedMeta, ok := m.g.chatInfoCache.Get(m.ConversationID); needsGroupReadReceipt && ok {
+	} else if needsGroupReadReceipt {
 		names := getNamesFromChatInfo(cachedMeta)
 		existingMeta.GlobalStatusText = m.GetMessageStatus().GetStatusText()
 		var newReadBy []string
@@ -1672,6 +1683,9 @@ func (m *MessageEvent) HandleExisting(ctx context.Context, portal *bridgev2.Port
 			})
 		}
 
+	}
+	if !doMessageResync && isSuccessfullySentStatus(newStatus) {
+		existingMeta.Type = newStatus
 	}
 	result.SaveParts = true
 	return result, nil

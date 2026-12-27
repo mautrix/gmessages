@@ -35,6 +35,22 @@ func isSuccessfullySentStatus(status gmproto.MessageStatusType) bool {
 	}
 }
 
+func isOutgoingPreSendStatus(status gmproto.MessageStatusType) bool {
+	switch status {
+	case gmproto.MessageStatusType_OUTGOING_DRAFT,
+		gmproto.MessageStatusType_OUTGOING_YET_TO_SEND,
+		gmproto.MessageStatusType_OUTGOING_SENDING,
+		gmproto.MessageStatusType_OUTGOING_RESENDING,
+		gmproto.MessageStatusType_OUTGOING_AWAITING_RETRY,
+		gmproto.MessageStatusType_OUTGOING_SEND_AFTER_PROCESSING,
+		gmproto.MessageStatusType_OUTGOING_SCHEDULED,
+		gmproto.MessageStatusType_OUTGOING_VALIDATING:
+		return true
+	default:
+		return false
+	}
+}
+
 func getFailMessage(status gmproto.MessageStatusType) string {
 	switch status {
 	case gmproto.MessageStatusType_OUTGOING_FAILED_TOO_LARGE:
