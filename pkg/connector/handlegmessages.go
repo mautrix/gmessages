@@ -871,44 +871,49 @@ func (m *MessageUpdateEvent) ConvertEdit(ctx context.Context, portal *bridgev2.P
 	newMainMeta.MSSDeliverySent = prevMainMeta.MSSDeliverySent
 	newMainMeta.ReadReceiptSent = prevMainMeta.ReadReceiptSent
 
+	var unmatchedParts []*bridgev2.ConvertedMessagePart
 	for _, part := range converted.Parts {
 		if existingPart, ok := existingPartMap[part.ID]; ok {
 			delete(existingPartMap, part.ID)
-			oldMeta := existingPart.Metadata.(*MessageMetadata)
-			newMeta := part.DBMetadata.(*MessageMetadata)
-			if m.g.Main.directMedia {
-				newMeta.inheritMediaIDs(oldMeta)
-			}
-			if (newMeta.MediaPending || newMeta.MediaFailed) && oldMeta.MediaID != "" && !oldMeta.MediaPending && !oldMeta.MediaFailed && (oldMeta.TextHash == "" || oldMeta.TextHash == newMeta.TextHash) {
-				zerolog.Ctx(ctx).Debug().
-					Str("part_id", string(part.ID)).
-					Str("old_media_id", oldMeta.MediaID).
-					Str("new_media_id", newMeta.MediaID).
-					Msg("Not replacing already bridged media with unavailable update")
-				if !newMeta.MediaFailed {
-					newMeta.MediaID = oldMeta.MediaID
-					if m.g.Main.directMedia {
-						newMeta.MediaKey, newMeta.MediaMIME = oldMeta.MediaKey, oldMeta.MediaMIME
-					}
-				}
-				newMeta.MediaPending = false
-				newMeta.MediaFailed = false
-				part.DontBridge = true
-			}
-			editPart := part.ToEditPart(existingPart)
-			if editPart.TopLevelExtra == nil {
-				editPart.TopLevelExtra = make(map[string]any)
-			}
-			editPart.TopLevelExtra["com.beeper.dont_render_edited"] = true
-			modifiedParts = append(modifiedParts, editPart)
+			modifiedParts = append(modifiedParts, m.makeEditPart(ctx, part, existingPart))
 		} else if m.chatIDChanged || time.Since(time.UnixMicro(m.Timestamp)) < MaxDelayForNewMessagePart {
 			newParts = append(newParts, part)
 		} else {
+			unmatchedParts = append(unmatchedParts, part)
+		}
+	}
+	for _, part := range unmatchedParts {
+		var existingPart *database.Message
+		for _, msg := range existing {
+			if _, ok := existingPartMap[msg.PartID]; ok && msg.PartID != "" {
+				existingPart = msg
+				break
+			}
+		}
+		if existingPart == nil {
 			zerolog.Ctx(ctx).Warn().
 				Any("existing_parts", maps.Keys(existingPartMap)).
 				Str("part_id", string(part.ID)).
+				Int("existing_part_count", len(existing)).
+				Int("new_part_count", len(converted.Parts)).
 				Msg("Dropping message part in edit as old message doesn't have enough parts to edit")
+			continue
 		}
+		delete(existingPartMap, existingPart.PartID)
+		newMeta := part.DBMetadata.(*MessageMetadata)
+		if newMeta.MediaPending || newMeta.MediaFailed {
+			zerolog.Ctx(ctx).Debug().
+				Str("old_part_id", string(existingPart.PartID)).
+				Str("new_part_id", string(part.ID)).
+				Msg("Keeping message part whose ID changed in edit as the new part is unavailable")
+			continue
+		}
+		zerolog.Ctx(ctx).Debug().
+			Str("old_part_id", string(existingPart.PartID)).
+			Str("new_part_id", string(part.ID)).
+			Msg("Replacing message part whose ID changed in edit")
+		existingPart.PartID = part.ID
+		modifiedParts = append(modifiedParts, m.makeEditPart(ctx, part, existingPart))
 	}
 	converted.Parts = newParts
 	if len(newParts) == 0 {
@@ -919,6 +924,36 @@ func (m *MessageUpdateEvent) ConvertEdit(ctx context.Context, portal *bridgev2.P
 		DeletedParts:  maps.Values(existingPartMap),
 		AddedParts:    converted,
 	}, nil
+}
+
+func (m *MessageUpdateEvent) makeEditPart(ctx context.Context, part *bridgev2.ConvertedMessagePart, existingPart *database.Message) *bridgev2.ConvertedEditPart {
+	oldMeta := existingPart.Metadata.(*MessageMetadata)
+	newMeta := part.DBMetadata.(*MessageMetadata)
+	if m.g.Main.directMedia {
+		newMeta.inheritMediaIDs(oldMeta)
+	}
+	if (newMeta.MediaPending || newMeta.MediaFailed) && oldMeta.MediaID != "" && !oldMeta.MediaPending && !oldMeta.MediaFailed && (oldMeta.TextHash == "" || oldMeta.TextHash == newMeta.TextHash) {
+		zerolog.Ctx(ctx).Debug().
+			Str("part_id", string(part.ID)).
+			Str("old_media_id", oldMeta.MediaID).
+			Str("new_media_id", newMeta.MediaID).
+			Msg("Not replacing already bridged media with unavailable update")
+		if !newMeta.MediaFailed {
+			newMeta.MediaID = oldMeta.MediaID
+			if m.g.Main.directMedia {
+				newMeta.MediaKey, newMeta.MediaMIME = oldMeta.MediaKey, oldMeta.MediaMIME
+			}
+		}
+		newMeta.MediaPending = false
+		newMeta.MediaFailed = false
+		part.DontBridge = true
+	}
+	editPart := part.ToEditPart(existingPart)
+	if editPart.TopLevelExtra == nil {
+		editPart.TopLevelExtra = make(map[string]any)
+	}
+	editPart.TopLevelExtra["com.beeper.dont_render_edited"] = true
+	return editPart
 }
 
 type MessageEvent struct {
