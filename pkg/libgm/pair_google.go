@@ -477,6 +477,7 @@ func (c *Client) StartGaiaPairing(ctx, bgCtx context.Context, token *BotGuardTok
 	if err := ctx.Err(); err != nil {
 		return "", nil, err
 	}
+	c.gaiaFinishSent.Store(false)
 	connected := make(chan struct{})
 	pollDone := make(chan struct{})
 	poll := c.beginLongPoll(bgCtx)
@@ -552,6 +553,7 @@ func (c *Client) FinishGaiaPairing(ctx context.Context, ps *PairingSession) (str
 		return "", ErrPairingCancelled
 	}
 	defer c.stopPairingPoll(ctx, ps)
+	c.gaiaFinishSent.Store(true)
 	finishResp, pairedAt, err := c.sendGaiaPairingMessage(ctx, ps, gmproto.ActionType_CREATE_GAIA_PAIRING_CLIENT_FINISHED, ps.FinishPayload)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {

@@ -306,13 +306,17 @@ func (c *Client) handleRPCMsg(rawMsg *gmproto.IncomingRPCMessage, loggedIn, isOl
 		c.hmacFailures.Store(0)
 	}
 
-	c.sessionHandler.queueMessageAck(msg.ResponseID)
 	if c.sessionHandler.receiveResponse(msg) {
+		c.sessionHandler.queueMessageAck(msg.ResponseID)
 		return
 	}
 	if msg.BugleRoute == gmproto.BugleRoute_DataEvent && c.skipPrePairingDataEvents(loggedIn) {
+		if isOld || !c.gaiaFinishSent.Load() {
+			c.sessionHandler.queueMessageAck(msg.ResponseID)
+		}
 		return
 	}
+	c.sessionHandler.queueMessageAck(msg.ResponseID)
 	logEvt := c.Logger.Debug().
 		Str("message_id", msg.ResponseID).
 		Stringer("bugle_route", msg.BugleRoute)

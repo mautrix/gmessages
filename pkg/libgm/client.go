@@ -267,6 +267,7 @@ type Client struct {
 	longPollCancel  context.CancelFunc
 	listenID        int64
 	hmacFailures    atomic.Int32
+	gaiaFinishSent  atomic.Bool
 
 	pingInterval             time.Duration
 	alertTimeoutCount        int
