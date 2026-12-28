@@ -266,6 +266,9 @@ func (dp *dittoPinger) Ping(pingID uint64, timeout time.Duration, reset *resette
 
 	pingChan, requestID, err := dp.client.notifyDittoActivity(dp.ctx)
 	if err != nil {
+		if dp.ctx.Err() != nil {
+			return
+		}
 		pl.lock.Lock()
 		pl.sendFails++
 		sendFails := pl.sendFails
@@ -341,6 +344,9 @@ func (dp *dittoPinger) recoveryLoop(reset *resetter) {
 				Int("timeout_count", timeouts).
 				Msg("Phone hasn't responded to pings, re-arming its event subscription")
 			if err := dp.client.SetActiveSession(dp.ctx); err != nil {
+				if dp.ctx.Err() != nil {
+					return
+				}
 				dp.log.Err(err).Msg("Failed to set active session while recovering from ping timeouts")
 			}
 		}
@@ -384,6 +390,9 @@ func (dp *dittoPinger) Loop() {
 				dp.Ping(pingID, defaultPingTimeout, newResetter())
 			}
 		case <-dp.stop:
+			return
+		}
+		if dp.ctx.Err() != nil {
 			return
 		}
 		if dp.client.shouldDoDataReceiveCheck() {
@@ -453,29 +462,61 @@ func tryReadBody(resp io.ReadCloser) []byte {
 	return data
 }
 
-func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFirstConnect func()) bool {
+type longPollHandle struct {
+	listenID int64
+	log      zerolog.Logger
+	ctx      context.Context
+	cancel   context.CancelFunc
+}
+
+func (c *Client) beginLongPoll(ctx context.Context) longPollHandle {
+	c.longPollLock.Lock()
 	c.listenID++
 	listenID := c.listenID
-	listenReqID := uuid.NewString()
+	log := c.Logger.With().Int64("listen_id", listenID).Logger()
+	loopCtx, cancelLoop := context.WithCancel(log.WithContext(ctx))
+	prevCancel := c.longPollCancel
+	c.longPollCancel = cancelLoop
+	prevConn := c.longPollingConn.Swap(nil)
+	c.longPollLock.Unlock()
+	if prevCancel != nil {
+		prevCancel()
+	}
+	if prevConn != nil {
+		_ = (*prevConn).Close()
+	}
+	return longPollHandle{
+		listenID: listenID,
+		log:      log,
+		ctx:      loopCtx,
+		cancel:   cancelLoop,
+	}
+}
 
-	origCtx := ctx
-	log := c.Logger.With().Int("listen_id", listenID).Logger()
+func (c *Client) doLongPoll(poll longPollHandle, origCtx context.Context, loggedIn, background bool, onFirstConnect func(ctx context.Context, inStartupBatch *atomic.Bool)) bool {
+	listenReqID := uuid.NewString()
+	log := poll.log
+	loopCtx := poll.ctx
 	defer func() {
+		poll.cancel()
+		c.longPollLock.Lock()
+		if c.listenID == poll.listenID {
+			c.longPollCancel = nil
+		}
+		c.longPollLock.Unlock()
 		log.Debug().Msg("Long polling stopped")
 	}()
-	ctx = log.WithContext(ctx)
 	log.Debug().Str("listen_uuid", listenReqID).Msg("Long polling starting")
 
+	var inStartupBatch atomic.Bool
 	if loggedIn {
-		stopDittoPinger := make(chan struct{})
-		defer close(stopDittoPinger)
 		go (&dittoPinger{
 			pingInterval:      c.pingInterval,
 			alertTimeoutCount: c.alertTimeoutCount,
-			stop:              stopDittoPinger,
+			stop:              loopCtx.Done(),
 			log:               &log,
 			client:            c,
-			ctx:               ctx,
+			ctx:               loopCtx,
 			reconnectCtx:      origCtx,
 		}).Loop()
 	}
@@ -496,10 +537,21 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
 		}
 		return (errorCount + 1) * 5, true
 	}
+	sleep := func(seconds int) bool {
+		select {
+		case <-loopCtx.Done():
+			return false
+		case <-time.After(time.Duration(seconds) * time.Second):
+			return true
+		}
+	}
 	var disconnectedAt time.Time
-	for c.listenID == listenID {
-		err := c.refreshAuthToken(nil)
+	for loopCtx.Err() == nil {
+		err := c.refreshAuthToken(loopCtx, nil)
 		if err != nil {
+			if loopCtx.Err() != nil {
+				return false
+			}
 			if isFatalRefreshError(err) {
 				log.Err(err).Msg("Error refreshing auth token")
 				if loggedIn {
@@ -512,14 +564,16 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
 				return false
 			}
 			log.Err(err).Int("sleep_seconds", sleepSeconds).Msg("Error refreshing auth token, retrying in a while")
-			time.Sleep(time.Duration(sleepSeconds) * time.Second)
+			if !sleep(sleepSeconds) {
+				return false
+			}
 			continue
 		}
 		log.Trace().Msg("Starting new long-polling request")
 		payload := &gmproto.ReceiveMessagesRequest{
 			Auth: &gmproto.AuthMessage{
 				RequestID:        listenReqID,
-				TachyonAuthToken: c.AuthData.TachyonAuthToken,
+				TachyonAuthToken: c.AuthData.GetTachyonAuthToken(),
 				Network:          c.AuthData.AuthNetwork(),
 				ConfigVersion:    util.ConfigMessage,
 			},
@@ -531,16 +585,21 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
 		if c.AuthData.HasCookies() {
 			url = util.ReceiveMessagesURLGoogle
 		}
-		connCtx, cancel := context.WithCancel(ctx)
+		connCtx, cancel := context.WithCancel(loopCtx)
 		resp, err := c.makeProtobufHTTPRequestContext(connCtx, url, payload, ContentTypePBLite, true)
 		if err != nil {
 			cancel()
+			if loopCtx.Err() != nil {
+				return false
+			}
 			sleepSeconds, ok := retryIn(err)
 			if !ok {
 				return false
 			}
 			log.Err(err).Int("sleep_seconds", sleepSeconds).Msg("Error making listen request, retrying in a while")
-			time.Sleep(time.Duration(sleepSeconds) * time.Second)
+			if !sleep(sleepSeconds) {
+				return false
+			}
 			continue
 		}
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
@@ -564,15 +623,22 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
 				Int("statusCode", resp.StatusCode).
 				Int("sleep_seconds", sleepSeconds).
 				Msg("Error in long polling, retrying in a while")
-			time.Sleep(time.Duration(sleepSeconds) * time.Second)
+			if !sleep(sleepSeconds) {
+				return false
+			}
 			continue
 		}
-		if c.listenID != listenID {
+		connPtr := &resp.Body
+		c.longPollLock.Lock()
+		if c.longPollCancel == nil || c.listenID != poll.listenID || loopCtx.Err() != nil {
+			c.longPollLock.Unlock()
 			cancel()
 			log.Debug().Msg("Long polling stopped while opening stream, closing it")
 			_ = resp.Body.Close()
 			return true
 		}
+		c.longPollingConn.Store(connPtr)
+		c.longPollLock.Unlock()
 		errorCount = 0
 		if errored {
 			errored = false
@@ -581,8 +647,6 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
 			}
 		}
 		log.Debug().Int("statusCode", resp.StatusCode).Msg("Long polling opened")
-		connPtr := &resp.Body
-		c.longPollingConn.Store(connPtr)
 		if loggedIn && !disconnectedAt.IsZero() && time.Since(disconnectedAt) > longPollGapCatchUp {
 			// Events the phone sent while the connection was down may not be redelivered.
 			log.Warn().
@@ -591,10 +655,10 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
 			c.requestUpdatesAfterGap(&log, "long polling was disconnected")
 		}
 		if onFirstConnect != nil {
-			go onFirstConnect()
+			go onFirstConnect(loopCtx, &inStartupBatch)
 			onFirstConnect = nil
 		}
-		cleanClose := c.readLongPoll(&log, resp.Body, background, cancel)
+		cleanClose := c.readLongPoll(loopCtx, &log, resp.Body, loggedIn, background, cancel, &inStartupBatch)
 		cancel()
 		c.longPollingConn.CompareAndSwap(connPtr, nil)
 		if background {
@@ -605,15 +669,19 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
 	return true
 }
 
-func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background bool, cancel context.CancelFunc) bool {
+func (c *Client) readLongPoll(ctx context.Context, log *zerolog.Logger, rc io.ReadCloser, loggedIn, background bool, cancel context.CancelFunc, inStartupBatch *atomic.Bool) bool {
 	defer rc.Close()
-	c.disconnecting = false
+	defer inStartupBatch.Store(false)
 	reader := bufio.NewReader(rc)
 	buf := make([]byte, 32*1024)
 	var accumulatedData []byte
 	n, err := reader.Read(buf[:2])
 	if err != nil {
-		log.Err(err).Msg("Error reading opening bytes")
+		if ctx.Err() != nil {
+			log.Trace().Err(err).Msg("Long polling stopped while reading opening bytes")
+		} else {
+			log.Err(err).Msg("Error reading opening bytes")
+		}
 		return false
 	} else if n != 2 || string(buf[:2]) != "[[" {
 		log.Err(err).Msg("Opening is not [[")
@@ -665,7 +733,7 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background 
 		lastRead = time.Now()
 		if err != nil {
 			var logEvt *zerolog.Event
-			if (errors.Is(err, io.EOF) && expectEOF) || c.disconnecting {
+			if (errors.Is(err, io.EOF) && expectEOF) || ctx.Err() != nil {
 				logEvt = log.Trace()
 			} else {
 				logEvt = log.Warn()
@@ -700,18 +768,23 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background 
 		}
 		switch {
 		case msg.GetData() != nil:
-			c.HandleRPCMsg(msg.GetData())
+			c.handleRPCMsg(msg.GetData(), loggedIn, inStartupBatch.Load())
 			receivedEvents = true
 			onRead()
 		case msg.GetAck() != nil:
+			count := msg.GetAck().GetCount()
 			level := zerolog.TraceLevel
-			if msg.GetAck().GetCount() > 0 {
+			if count > 0 {
 				level = zerolog.DebugLevel
 			}
-			log.WithLevel(level).Int32("count", msg.GetAck().GetCount()).Msg("Got startup ack count message")
-			c.skipCount = int(msg.GetAck().GetCount())
+			log.WithLevel(level).Int32("count", count).Msg("Got startup ack count message")
+			inStartupBatch.Store(count > 0)
 		case msg.GetStartRead() != nil:
-			log.Trace().Msg("Got startRead message")
+			if inStartupBatch.Swap(false) {
+				log.Debug().Msg("Got startRead message")
+			} else {
+				log.Trace().Msg("Got startRead message")
+			}
 		case msg.GetHeartbeat() != nil:
 			log.Trace().Msg("Got heartbeat message")
 		default:
@@ -726,14 +799,20 @@ func (c *Client) closeLongPolling() {
 	if c == nil {
 		return
 	}
+	c.longPollLock.Lock()
 	conn := c.longPollingConn.Swap(nil)
-	c.Logger.Debug().
-		Int("current_listen_id", c.listenID).
-		Bool("connection_open", conn != nil).
-		Msg("Closing long polling connection manually")
-	c.listenID++
-	c.disconnecting = true
+	cancel := c.longPollCancel
+	c.longPollCancel = nil
+	listenID := c.listenID
+	c.longPollLock.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	if conn != nil {
 		_ = (*conn).Close()
 	}
+	c.Logger.Debug().
+		Int64("current_listen_id", listenID).
+		Bool("connection_open", conn != nil).
+		Msg("Closing long polling connection manually")
 }

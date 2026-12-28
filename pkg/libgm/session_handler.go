@@ -43,6 +43,11 @@ const pingShortCircuitTimeout = 5 * time.Second
 // responseHardTimeout is how long to wait for the phone to respond to a request before giving up.
 const responseHardTimeout = 60 * time.Second
 
+const (
+	maxAckBatchSize = 50
+	ackBatchTimeout = 30 * time.Second
+)
+
 // maxQueuedAcks caps how many message acks are kept queued for retry when ack requests fail,
 // so the queue can't grow unboundedly if the server is unreachable for a long time.
 const maxQueuedAcks = 1024
@@ -53,10 +58,11 @@ type SessionHandler struct {
 	responseWaiters     map[string]chan<- *IncomingRPCMessage
 	responseWaitersLock sync.Mutex
 
-	ackMapLock sync.Mutex
-	ackMap     []string
-	ackTicker  *time.Ticker
-	ackStop    chan struct{}
+	ackSendLock exsync.ChanMutex
+	ackMapLock  sync.Mutex
+	ackMap      []string
+	ackTicker   *time.Ticker
+	ackStop     chan struct{}
 
 	sessionID         atomic.Pointer[string]
 	getUpdatesLock    exsync.ChanMutex
@@ -98,11 +104,6 @@ func (s *SessionHandler) postMessage(ctx context.Context, payload proto.Message)
 		s.client.triggerEvent(&events.ListenFatalError{Error: fmt.Errorf("%w: %w", ErrPairingPermissionDenied, err)})
 	}
 	return err
-}
-
-func (s *SessionHandler) sendAsyncMessage(ctx context.Context, params SendMessageParams) (<-chan *IncomingRPCMessage, error) {
-	ch, _, err := s.sendAsyncMessageWithID(ctx, params)
-	return ch, err
 }
 
 func (s *SessionHandler) sendAsyncMessageWithID(ctx context.Context, params SendMessageParams) (chan *IncomingRPCMessage, string, error) {
@@ -316,8 +317,9 @@ func (s *SessionHandler) buildMessage(params SendMessageParams) (string, proto.M
 		params.MessageType = gmproto.MessageType_BUGLE_MESSAGE
 	}
 
+	snap := s.client.AuthData.snapshot()
 	message := &gmproto.OutgoingRPCMessage{
-		Mobile: s.client.AuthData.Mobile,
+		Mobile: snap.mobile,
 		Data: &gmproto.OutgoingRPCMessage_Data{
 			RequestID:  requestID,
 			BugleRoute: gmproto.BugleRoute_DataEvent,
@@ -328,7 +330,7 @@ func (s *SessionHandler) buildMessage(params SendMessageParams) (string, proto.M
 		},
 		Auth: &gmproto.OutgoingRPCMessage_Auth{
 			RequestID:        requestID,
-			TachyonAuthToken: s.client.AuthData.TachyonAuthToken,
+			TachyonAuthToken: snap.token,
 			ConfigVersion:    util.ConfigMessage,
 		},
 		DestRegistrationIDs: []string{},
@@ -339,7 +341,7 @@ func (s *SessionHandler) buildMessage(params SendMessageParams) (string, proto.M
 	if params.CustomTTL != 0 {
 		message.TTL = params.CustomTTL
 	} else if !params.OmitTTL {
-		message.TTL = s.client.AuthData.TachyonTTL
+		message.TTL = snap.ttl
 	}
 	var encryptedData, unencryptedData []byte
 	if params.Data != nil {
@@ -420,48 +422,75 @@ func (s *SessionHandler) sendAckRequest() {
 	if s == nil {
 		return
 	}
-	s.ackMapLock.Lock()
-	dataToAck := s.ackMap
-	s.ackMap = nil
-	s.ackMapLock.Unlock()
-	if len(dataToAck) == 0 {
+	s.sendAckRequestContext(s.client.Logger.WithContext(context.TODO()))
+}
+
+func (s *SessionHandler) sendAckRequestContext(ctx context.Context) {
+	if s == nil {
 		return
 	}
-	ackMessages := make([]*gmproto.AckMessageRequest_Message, len(dataToAck))
-	for i, reqID := range dataToAck {
-		ackMessages[i] = &gmproto.AckMessageRequest_Message{
-			RequestID: reqID,
-			Device:    s.client.AuthData.Browser,
-		}
+	if !s.ackSendLock.Lock(ctx) {
+		return
 	}
-	payload := &gmproto.AckMessageRequest{
-		AuthData: &gmproto.AuthMessage{
-			RequestID:        uuid.NewString(),
-			TachyonAuthToken: s.client.AuthData.TachyonAuthToken,
-			Network:          s.client.AuthData.AuthNetwork(),
-			ConfigVersion:    util.ConfigMessage,
-		},
-		EmptyArr: &gmproto.EmptyArr{},
-		Acks:     ackMessages,
-	}
-	url := util.AckMessagesURL
-	if s.client.AuthData.HasCookies() {
-		url = util.AckMessagesURLGoogle
-	}
-	_, err := typedHTTPResponse[*gmproto.OutgoingRPCResponse](
-		s.client.makeProtobufHTTPRequest(url, payload, ContentTypePBLite),
-	)
-	if err != nil {
-		// Unacked messages may stall event delivery, so re-queue them to retry on the next tick.
+	defer s.ackSendLock.Unlock()
+	for ctx.Err() == nil {
+		auth := s.client.AuthData
+		snap := auth.snapshot()
 		s.ackMapLock.Lock()
-		if len(dataToAck)+len(s.ackMap) <= maxQueuedAcks {
-			s.ackMap = append(dataToAck, s.ackMap...)
-			s.client.Logger.Err(err).Strs("message_ids", dataToAck).Msg("Failed to send acks, re-queued for retry")
-		} else {
-			s.client.Logger.Err(err).Strs("message_ids", dataToAck).Msg("Failed to send acks, dropping as retry queue is full")
+		if len(s.ackMap) == 0 || snap.browser == nil || len(snap.token) == 0 {
+			s.ackMapLock.Unlock()
+			return
 		}
+		dataToAck := s.ackMap
+		s.ackMap = nil
 		s.ackMapLock.Unlock()
-	} else {
-		s.client.Logger.Trace().Strs("message_ids", dataToAck).Msg("Sent acks")
+		network := auth.AuthNetwork()
+		url := util.AckMessagesURL
+		if auth.HasCookies() {
+			url = util.AckMessagesURLGoogle
+		}
+		for i := 0; i < len(dataToAck); i += maxAckBatchSize {
+			batch := dataToAck[i:min(i+maxAckBatchSize, len(dataToAck))]
+			ackMessages := make([]*gmproto.AckMessageRequest_Message, len(batch))
+			for j, reqID := range batch {
+				ackMessages[j] = &gmproto.AckMessageRequest_Message{
+					RequestID: reqID,
+					Device:    snap.browser,
+				}
+			}
+			payload := &gmproto.AckMessageRequest{
+				AuthData: &gmproto.AuthMessage{
+					RequestID:        uuid.NewString(),
+					TachyonAuthToken: snap.token,
+					Network:          network,
+					ConfigVersion:    util.ConfigMessage,
+				},
+				EmptyArr: &gmproto.EmptyArr{},
+				Acks:     ackMessages,
+			}
+			reqCtx, cancelReq := context.WithTimeout(ctx, ackBatchTimeout)
+			_, err := typedHTTPResponse[*gmproto.OutgoingRPCResponse](
+				s.client.makeProtobufHTTPRequestContext(reqCtx, url, payload, ContentTypePBLite, false),
+			)
+			cancelReq()
+			if err != nil {
+				remaining := dataToAck[i:]
+				// Unacked messages may stall event delivery, so re-queue them to retry on the next tick.
+				s.ackMapLock.Lock()
+				combined := append(remaining, s.ackMap...)
+				if len(combined) <= maxQueuedAcks {
+					s.ackMap = combined
+					s.client.Logger.Err(err).Strs("message_ids", remaining).Msg("Failed to send acks, re-queued for retry")
+				} else {
+					dropCount := len(combined) - maxQueuedAcks
+					dropped := combined[:dropCount]
+					s.ackMap = append([]string(nil), combined[dropCount:]...)
+					s.client.Logger.Err(err).Strs("message_ids", dropped).Msg("Failed to send acks, dropping oldest as retry queue is full")
+				}
+				s.ackMapLock.Unlock()
+				return
+			}
+			s.client.Logger.Trace().Strs("message_ids", batch).Msg("Sent acks")
+		}
 	}
 }

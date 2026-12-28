@@ -7,7 +7,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -63,7 +65,7 @@ func GetResponseTypeMap() map[gmproto.ActionType]proto.Message {
 	return responseType
 }
 
-func (c *Client) decryptInternalMessage(data *gmproto.IncomingRPCMessage) (*IncomingRPCMessage, error) {
+func (c *Client) decryptInternalMessage(data *gmproto.IncomingRPCMessage, loggedIn bool) (*IncomingRPCMessage, error) {
 	msg := &IncomingRPCMessage{
 		IncomingRPCMessage: data,
 	}
@@ -94,6 +96,9 @@ func (c *Client) decryptInternalMessage(data *gmproto.IncomingRPCMessage) (*Inco
 				Str("data", base64.StdEncoding.EncodeToString(msg.GetMessageData())).
 				Msg("Errored data event content")
 			return nil, fmt.Errorf("failed to decode data event: %w", err)
+		}
+		if c.skipPrePairingDataEvents(loggedIn) {
+			return msg, nil
 		}
 		responseStruct, ok := responseType[msg.Message.GetAction()]
 		if ok {
@@ -248,32 +253,47 @@ func (c *Client) deduplicateUpdate(id string, msg *IncomingRPCMessage) bool {
 	return false
 }
 
+func (c *Client) skipPrePairingDataEvents(loggedIn bool) bool {
+	return !loggedIn && (c.AuthData.IsGoogleAccount() || c.AuthData.snapshot().browser == nil)
+}
+
+func isPrePairingMessage(rawMsg *gmproto.IncomingRPCMessage, destPairedAt time.Time) bool {
+	startExecute := rawMsg.GetStartExecute()
+	if startExecute == 0 || startExecute > math.MaxInt64 || destPairedAt.IsZero() {
+		return false
+	}
+	return time.UnixMicro(int64(startExecute)).Before(destPairedAt)
+}
+
 func (c *Client) HandleRPCMsg(rawMsg *gmproto.IncomingRPCMessage) {
-	msg, err := c.decryptInternalMessage(rawMsg)
+	c.handleRPCMsg(rawMsg, true, false)
+}
+
+func (c *Client) handleRPCMsg(rawMsg *gmproto.IncomingRPCMessage, loggedIn, isOld bool) {
+	msg, err := c.decryptInternalMessage(rawMsg, loggedIn)
 	if err != nil {
+		snap := c.AuthData.snapshot()
 		var fatal bool
-		if errors.Is(err, crypto.ErrHMACMismatch) {
-			if c.skipCount > 0 {
-				c.skipCount--
-			} else if rawMsg.GetBrowser().GetSourceID() == c.AuthData.Browser.GetSourceID() &&
-				rawMsg.GetMobile().GetSourceID() == c.AuthData.Mobile.GetSourceID() &&
-				c.hmacFailures.Add(1) == hmacFailureLimit {
-				fatal = true
-			}
+		if errors.Is(err, crypto.ErrHMACMismatch) && !isOld &&
+			rawMsg.GetBrowser().GetSourceID() == snap.browser.GetSourceID() &&
+			rawMsg.GetMobile().GetSourceID() == snap.mobile.GetSourceID() &&
+			!isPrePairingMessage(rawMsg, snap.destPairedAt) &&
+			c.hmacFailures.Add(1) == hmacFailureLimit {
+			fatal = true
 		}
 		evt := c.Logger.Err(err).
 			Str("message_id", rawMsg.ResponseID).
 			Stringer("bugle_route", rawMsg.BugleRoute).
 			Stringer("message_type", rawMsg.MessageType).
 			Bool("google_account", c.AuthData.IsGoogleAccount()).
-			Bool("mobile_matches", rawMsg.GetMobile().GetSourceID() == c.AuthData.Mobile.GetSourceID()).
-			Bool("browser_matches", rawMsg.GetBrowser().GetSourceID() == c.AuthData.Browser.GetSourceID()).
+			Bool("mobile_matches", rawMsg.GetMobile().GetSourceID() == snap.mobile.GetSourceID()).
+			Bool("browser_matches", rawMsg.GetBrowser().GetSourceID() == snap.browser.GetSourceID()).
 			Str("timestamp", rawMsg.GetTimestamp()).
 			Uint64("start_execute", rawMsg.GetStartExecute()).
-			Int("skip_count", c.skipCount).
+			Bool("in_startup_batch", isOld).
 			Int32("hmac_failures", c.hmacFailures.Load())
-		if !c.AuthData.DestPairedAt.IsZero() {
-			evt = evt.Time("dest_paired_at", c.AuthData.DestPairedAt)
+		if !snap.destPairedAt.IsZero() {
+			evt = evt.Time("dest_paired_at", snap.destPairedAt)
 		}
 		evt.Msg("Failed to decode incoming RPC message")
 		c.sessionHandler.queueMessageAck(rawMsg.ResponseID)
@@ -286,10 +306,17 @@ func (c *Client) HandleRPCMsg(rawMsg *gmproto.IncomingRPCMessage) {
 		c.hmacFailures.Store(0)
 	}
 
-	c.sessionHandler.queueMessageAck(msg.ResponseID)
 	if c.sessionHandler.receiveResponse(msg) {
+		c.sessionHandler.queueMessageAck(msg.ResponseID)
 		return
 	}
+	if msg.BugleRoute == gmproto.BugleRoute_DataEvent && c.skipPrePairingDataEvents(loggedIn) {
+		if isOld || !c.gaiaFinishSent.Load() {
+			c.sessionHandler.queueMessageAck(msg.ResponseID)
+		}
+		return
+	}
+	c.sessionHandler.queueMessageAck(msg.ResponseID)
 	logEvt := c.Logger.Debug().
 		Str("message_id", msg.ResponseID).
 		Stringer("bugle_route", msg.BugleRoute)
@@ -303,10 +330,7 @@ func (c *Client) HandleRPCMsg(rawMsg *gmproto.IncomingRPCMessage) {
 	case gmproto.BugleRoute_GaiaEvent:
 		c.handleGaiaPairingEvent(msg)
 	case gmproto.BugleRoute_DataEvent:
-		if c.skipCount > 0 {
-			c.skipCount--
-			msg.IsOld = true
-		}
+		msg.IsOld = isOld
 		if !msg.IsOld {
 			c.onPhoneActivity("data event")
 		}
@@ -326,7 +350,17 @@ func (c *Client) handleUpdatesEvent(msg *IncomingRPCMessage) {
 	switch msg.Message.Action {
 	case gmproto.ActionType_GET_UPDATES:
 		if msg.DecryptedData == nil && bytes.Equal(msg.Message.UnencryptedData, hackyLoggedOutBytes) {
-			c.sessionHandler.sendAckRequest()
+			if destPairedAt := c.AuthData.snapshot().destPairedAt; isPrePairingMessage(msg.IncomingRPCMessage, destPairedAt) {
+				c.Logger.Debug().
+					Str("message_id", msg.ResponseID).
+					Uint64("start_execute", msg.GetStartExecute()).
+					Time("dest_paired_at", destPairedAt).
+					Msg("Ignoring pre-pairing logout event")
+				return
+			}
+			ackCtx, cancel := context.WithTimeout(c.Logger.WithContext(context.Background()), 5*time.Second)
+			c.sessionHandler.sendAckRequestContext(ackCtx)
+			cancel()
 			c.triggerEvent(&events.GaiaLoggedOut{})
 			return
 		}

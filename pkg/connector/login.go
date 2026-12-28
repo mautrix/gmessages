@@ -347,7 +347,7 @@ func (gl *GoogleLoginProcess) StartWithOverride(ctx context.Context, override *b
 	gl.Override = override
 	meta := override.Metadata.(*UserLoginMetadata)
 	// Only allow reauth if the target login has crypto keys and was signed in with Google.
-	if meta != nil && meta.Session != nil && meta.Session.TachyonAuthToken != nil && meta.Session.PairingID != uuid.Nil && meta.Session.Mobile != nil {
+	if meta != nil && meta.Session != nil && meta.Session.GetTachyonAuthToken() != nil && meta.Session.GetPairingID() != uuid.Nil && meta.Session.GetMobile() != nil {
 		gl.canReauth = true
 	} else if meta != nil && meta.Session != nil && meta.Session.HasCookies() {
 		step, err := gl.submitWithAuthData(ctx, meta.Session.CopyForRepair(), true, nil)
@@ -380,9 +380,9 @@ func (gl *GoogleLoginProcess) doOverrideLogin(ctx context.Context, cookies map[s
 	err := cli.Client.FetchConfig(ctx)
 	if err != nil {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to fetch config after Google relogin")
-	} else if cli.Client.Config.GetDeviceInfo().GetEmail() != meta.Session.Mobile.GetSourceID() {
+	} else if oldEmail := meta.Session.GetMobile().GetSourceID(); cli.Client.Config.GetDeviceInfo().GetEmail() != oldEmail {
 		zerolog.Ctx(ctx).Err(err).
-			Str("old_login", meta.Session.Mobile.GetSourceID()).
+			Str("old_login", oldEmail).
 			Str("new_login", cli.Client.Config.GetDeviceInfo().GetEmail()).
 			Msg("Reauthenticated with wrong account")
 	} else {

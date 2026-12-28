@@ -21,7 +21,8 @@ func (c *Client) StartLogin(ctx context.Context) (string, error) {
 		return "", err
 	}
 	c.updateTachyonAuthToken(registered.GetAuthKeyData())
-	go c.doLongPoll(ctx, false, false, nil)
+	poll := c.beginLongPoll(ctx)
+	go c.doLongPoll(poll, ctx, false, false, nil)
 	qr, err := c.GenerateQRCodeData(registered.GetPairingKey())
 	if err != nil {
 		return "", fmt.Errorf("failed to generate QR code: %w", err)
@@ -59,8 +60,10 @@ func (c *Client) handlePairingEvent(msg *IncomingRPCMessage) {
 
 func (c *Client) completePairing(data *gmproto.PairedData) {
 	c.updateTachyonAuthToken(data.GetTokenData())
+	c.AuthData.tokenLock.Lock()
 	c.AuthData.Mobile = data.Mobile
 	c.AuthData.Browser = data.Browser
+	c.AuthData.tokenLock.Unlock()
 
 	if cb := c.PairCallback.Load(); cb != nil {
 		(*cb)(data)
@@ -119,7 +122,7 @@ func (c *Client) RefreshPhoneRelay() (string, error) {
 		AuthMessage: &gmproto.AuthMessage{
 			RequestID:        uuid.NewString(),
 			Network:          util.QRNetwork,
-			TachyonAuthToken: c.AuthData.TachyonAuthToken,
+			TachyonAuthToken: c.AuthData.GetTachyonAuthToken(),
 			ConfigVersion:    util.ConfigMessage,
 		},
 	}
@@ -140,7 +143,7 @@ func (c *Client) GetWebEncryptionKey() (*gmproto.WebEncryptionKeyResponse, error
 	payload := &gmproto.AuthenticationContainer{
 		AuthMessage: &gmproto.AuthMessage{
 			RequestID:        uuid.NewString(),
-			TachyonAuthToken: c.AuthData.TachyonAuthToken,
+			TachyonAuthToken: c.AuthData.GetTachyonAuthToken(),
 			ConfigVersion:    util.ConfigMessage,
 		},
 	}
@@ -152,16 +155,18 @@ func (c *Client) GetWebEncryptionKey() (*gmproto.WebEncryptionKeyResponse, error
 func (c *Client) UnpairBugle() (*gmproto.RevokeRelayPairingResponse, error) {
 	if c == nil {
 		return nil, ErrClientIsNil
-	} else if c.AuthData.TachyonAuthToken == nil || c.AuthData.Browser == nil {
+	}
+	snap := c.AuthData.snapshot()
+	if snap.token == nil || snap.browser == nil {
 		return nil, nil
 	}
 	payload := &gmproto.RevokeRelayPairingRequest{
 		AuthMessage: &gmproto.AuthMessage{
 			RequestID:        uuid.NewString(),
-			TachyonAuthToken: c.AuthData.TachyonAuthToken,
+			TachyonAuthToken: snap.token,
 			ConfigVersion:    util.ConfigMessage,
 		},
-		Browser: c.AuthData.Browser,
+		Browser: snap.browser,
 	}
 	return typedHTTPResponse[*gmproto.RevokeRelayPairingResponse](
 		c.makeProtobufHTTPRequest(util.RevokeRelayPairingURL, payload, ContentTypeProtobuf),
@@ -172,7 +177,7 @@ func (c *Client) Unpair(ctx context.Context) (err error) {
 	if c == nil {
 		return ErrClientIsNil
 	}
-	if c.AuthData.IsGoogleAccount() && c.AuthData.PairingID == uuid.Nil {
+	if c.AuthData.IsGoogleAccount() && c.AuthData.snapshot().pairingID == uuid.Nil {
 		return nil
 	} else if c.AuthData.IsGoogleAccount() && c.AuthData.HasCookies() {
 		err = c.UnpairGaia(ctx)
