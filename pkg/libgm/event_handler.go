@@ -7,7 +7,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -248,6 +250,14 @@ func (c *Client) deduplicateUpdate(id string, msg *IncomingRPCMessage) bool {
 	return false
 }
 
+func (c *Client) isPrePairingMessage(rawMsg *gmproto.IncomingRPCMessage) bool {
+	startExecute := rawMsg.GetStartExecute()
+	if startExecute == 0 || startExecute > math.MaxInt64 || c.AuthData.DestPairedAt.IsZero() {
+		return false
+	}
+	return time.UnixMicro(int64(startExecute)).Before(c.AuthData.DestPairedAt)
+}
+
 func (c *Client) HandleRPCMsg(rawMsg *gmproto.IncomingRPCMessage) {
 	msg, err := c.decryptInternalMessage(rawMsg)
 	if err != nil {
@@ -257,6 +267,7 @@ func (c *Client) HandleRPCMsg(rawMsg *gmproto.IncomingRPCMessage) {
 				c.skipCount--
 			} else if rawMsg.GetBrowser().GetSourceID() == c.AuthData.Browser.GetSourceID() &&
 				rawMsg.GetMobile().GetSourceID() == c.AuthData.Mobile.GetSourceID() &&
+				!c.isPrePairingMessage(rawMsg) &&
 				c.hmacFailures.Add(1) == hmacFailureLimit {
 				fatal = true
 			}
