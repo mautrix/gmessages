@@ -203,14 +203,14 @@ func (gc *GMClient) Connect(ctx context.Context) {
 			UserAction: status.UserActionRelogin,
 		})
 		return
-	} else if gc.Meta.Session.IsGoogleAccount() && gc.Meta.Session.HasCookies() && gc.Meta.Session.PairingID == uuid.Nil {
+	} else if gc.Meta.Session.IsGoogleAccount() && gc.Meta.Session.HasCookies() && gc.Meta.Session.GetPairingID() == uuid.Nil {
 		gc.UserLogin.BridgeState.Send(status.BridgeState{
 			StateEvent: status.StateBadCredentials,
 			Error:      GMNotLoggedInCanRepair,
 			UserAction: status.UserActionRelogin,
 		})
 		return
-	} else if gc.Meta.Session.TachyonAuthToken == nil {
+	} else if gc.Meta.Session.GetTachyonAuthToken() == nil {
 		gc.UserLogin.BridgeState.Send(status.BridgeState{
 			StateEvent: status.StateBadCredentials,
 			Error:      GMNotLoggedIn,

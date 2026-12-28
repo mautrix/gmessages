@@ -30,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -112,8 +113,10 @@ func (c *Client) signInGaiaGetToken(ctx context.Context, token *BotGuardToken) (
 	device := resp.GetDeviceData().GetDeviceWrapper().GetDevice()
 	lowercaseDevice := proto.Clone(device).(*gmproto.Device)
 	lowercaseDevice.SourceID = strings.ToLower(device.SourceID)
+	c.AuthData.tokenLock.Lock()
 	c.AuthData.Mobile = lowercaseDevice
 	c.AuthData.Browser = device
+	c.AuthData.tokenLock.Unlock()
 	return resp, nil
 }
 
@@ -129,7 +132,9 @@ type PairingSession struct {
 	FinishPayload []byte
 	NextKey       []byte
 
-	ended atomic.Bool
+	ended        atomic.Bool
+	stopPollOnce sync.Once
+	pollDone     <-chan struct{}
 }
 
 func NewPairingSession(destRegDevice primaryDeviceID) *PairingSession {
@@ -469,17 +474,42 @@ func (c *Client) StartGaiaPairing(ctx, bgCtx context.Context, token *BotGuardTok
 		return "", nil, fmt.Errorf("failed to parse destination UUID: %w", err)
 	}
 	c.AuthData.DestRegID = destRegUUID
-	var longPollConnectWait sync.WaitGroup
-	longPollConnectWait.Add(1)
-	go c.doLongPoll(bgCtx, false, false, longPollConnectWait.Done)
-	longPollConnectWait.Wait()
+	if err := ctx.Err(); err != nil {
+		return "", nil, err
+	}
+	connected := make(chan struct{})
+	pollDone := make(chan struct{})
+	poll := c.beginLongPoll(bgCtx)
+	go func() {
+		defer close(pollDone)
+		c.doLongPoll(poll, bgCtx, false, false, func(context.Context, *atomic.Bool) {
+			close(connected)
+		})
+	}()
+	select {
+	case <-connected:
+	case <-pollDone:
+		return "", nil, fmt.Errorf("long polling stopped before connecting")
+	case <-ctx.Done():
+		c.closeLongPolling()
+		<-pollDone
+		return "", nil, ctx.Err()
+	}
+	c.sessionHandler.startAckInterval()
 	ps := NewPairingSession(*destRegDev)
+	ps.pollDone = pollDone
+	started := false
+	defer func() {
+		if !started {
+			c.stopPairingPoll(ctx, ps)
+		}
+	}()
 	clientInit, _, err := ps.PreparePayloads()
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to prepare pairing payloads: %w", err)
 	}
 	initCtx, cancel := context.WithTimeout(ctx, GaiaInitTimeout)
-	serverInit, err := c.sendGaiaPairingMessage(initCtx, ps, gmproto.ActionType_CREATE_GAIA_PAIRING_CLIENT_INIT, clientInit)
+	serverInit, _, err := c.sendGaiaPairingMessage(initCtx, ps, gmproto.ActionType_CREATE_GAIA_PAIRING_CLIENT_INIT, clientInit)
 	cancel()
 	if err != nil {
 		cancelErr := c.CancelGaiaPairing(ctx, ps)
@@ -509,14 +539,20 @@ func (c *Client) StartGaiaPairing(ctx, bgCtx context.Context, token *BotGuardTok
 		}
 		return "", nil, fmt.Errorf("error processing server init: %w", err)
 	}
+	started = true
 	return pairingEmoji, ps, nil
 }
 
 func (c *Client) FinishGaiaPairing(ctx context.Context, ps *PairingSession) (string, error) {
 	if c == nil {
 		return "", ErrClientIsNil
+	} else if ps == nil {
+		return "", fmt.Errorf("pairing session is nil")
+	} else if ps.ended.Load() {
+		return "", ErrPairingCancelled
 	}
-	finishResp, err := c.sendGaiaPairingMessage(ctx, ps, gmproto.ActionType_CREATE_GAIA_PAIRING_CLIENT_FINISHED, ps.FinishPayload)
+	defer c.stopPairingPoll(ctx, ps)
+	finishResp, pairedAt, err := c.sendGaiaPairingMessage(ctx, ps, gmproto.ActionType_CREATE_GAIA_PAIRING_CLIENT_FINISHED, ps.FinishPayload)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			zerolog.Ctx(ctx).Debug().Msg("Sending gaia pairing cancel after context was canceled")
@@ -528,6 +564,7 @@ func (c *Client) FinishGaiaPairing(ctx context.Context, ps *PairingSession) (str
 		return "", fmt.Errorf("failed to send client finish: %w", err)
 	}
 	ps.ended.Store(true)
+	c.stopPairingPoll(ctx, ps)
 	if finishResp.GetFinishErrorType() != 0 {
 		switch finishResp.GetFinishErrorCode() {
 		case gmproto.GaiaPairingErrorCode_WRONG_VERIFICATION_CODE_SELECTED:
@@ -569,9 +606,11 @@ func (c *Client) FinishGaiaPairing(ctx context.Context, ps *PairingSession) (str
 	default:
 		return "", fmt.Errorf("unsupported key derivation version %d", ps.ServerInit.GetConfirmedKeyDerivationVersion())
 	}
+	c.AuthData.tokenLock.Lock()
 	c.AuthData.PairingID = ps.UUID
 	c.AuthData.DestPhoneID = ps.DestRegDevice.UnknownTS
-	c.AuthData.DestPairedAt = time.Now()
+	c.AuthData.DestPairedAt = pairedAt
+	c.AuthData.tokenLock.Unlock()
 	if rawFinishData := finishResp.GetUnknownBytes(); len(rawFinishData) > 0 {
 		finishData, err := decryptGaiaFinishData(c.AuthData.RequestCrypto.AESKey, rawFinishData)
 		if err != nil {
@@ -626,6 +665,7 @@ func (c *Client) CancelGaiaPairing(ctx context.Context, sess *PairingSession) er
 	} else if sess == nil || sess.ended.Swap(true) {
 		return nil
 	}
+	defer c.stopPairingPoll(ctx, sess)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), GaiaCancelTimeout)
 	defer cancel()
 	return c.sessionHandler.sendMessageNoResponse(ctx, SendMessageParams{
@@ -637,7 +677,7 @@ func (c *Client) CancelGaiaPairing(ctx context.Context, sess *PairingSession) er
 	})
 }
 
-func (c *Client) sendGaiaPairingMessage(ctx context.Context, sess *PairingSession, action gmproto.ActionType, msg []byte) (*gmproto.GaiaPairingResponseContainer, error) {
+func (c *Client) sendGaiaPairingMessage(ctx context.Context, sess *PairingSession, action gmproto.ActionType, msg []byte) (*gmproto.GaiaPairingResponseContainer, time.Time, error) {
 	reqContainer := &gmproto.GaiaPairingRequestContainer{
 		PairingAttemptID: sess.UUID.String(),
 		BrowserDetails:   c.BrowserDetails,
@@ -652,7 +692,7 @@ func (c *Client) sendGaiaPairingMessage(ctx context.Context, sess *PairingSessio
 		reqContainer.ProposedVerificationCodeVersion = 1
 		reqContainer.ProposedKeyDerivationVersion = 1
 	}
-	respCh, err := c.sessionHandler.sendAsyncMessage(ctx, SendMessageParams{
+	respCh, requestID, err := c.sessionHandler.sendAsyncMessageWithID(ctx, SendMessageParams{
 		Action:      action,
 		Data:        reqContainer,
 		DontEncrypt: true,
@@ -660,21 +700,29 @@ func (c *Client) sendGaiaPairingMessage(ctx context.Context, sess *PairingSessio
 		MessageType: msgType,
 	})
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	select {
 	case resp, ok := <-respCh:
 		if !ok {
-			return nil, ErrConnectionClosed
+			return nil, time.Time{}, ErrConnectionClosed
 		}
 		var respDat gmproto.GaiaPairingResponseContainer
 		err = proto.Unmarshal(resp.Message.UnencryptedData, &respDat)
 		if err != nil {
-			return nil, err
+			return nil, time.Time{}, err
 		}
-		return &respDat, nil
+		respTime := time.Now()
+		if se := resp.GetStartExecute(); se > 0 && se <= math.MaxInt64 {
+			respTime = time.UnixMicro(int64(se))
+		}
+		return &respDat, respTime, nil
+	case <-sess.pollDone:
+		c.sessionHandler.cancelResponse(requestID, respCh)
+		return nil, time.Time{}, ErrConnectionClosed
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		c.sessionHandler.cancelResponse(requestID, respCh)
+		return nil, time.Time{}, ctx.Err()
 	}
 }
 
@@ -682,7 +730,31 @@ func (c *Client) UnpairGaia(ctx context.Context) error {
 	return c.sessionHandler.sendMessageNoResponse(ctx, SendMessageParams{
 		Action: gmproto.ActionType_UNPAIR_GAIA_PAIRING,
 		Data: &gmproto.RevokeGaiaPairingRequest{
-			PairingAttemptID: c.AuthData.PairingID.String(),
+			PairingAttemptID: c.AuthData.snapshot().pairingID.String(),
 		},
+	})
+}
+
+const (
+	pairingAckFlushTimeout  = 10 * time.Second
+	pairingPollCloseTimeout = 5 * time.Second
+)
+
+func (c *Client) stopPairingPoll(ctx context.Context, ps *PairingSession) {
+	ps.stopPollOnce.Do(func() {
+		c.closeLongPolling()
+		if ps.pollDone != nil {
+			waitCtx, cancelWait := context.WithTimeout(context.WithoutCancel(ctx), pairingPollCloseTimeout)
+			select {
+			case <-ps.pollDone:
+			case <-waitCtx.Done():
+			}
+			cancelWait()
+		}
+		c.sessionHandler.cancelAllResponseWaiters()
+		c.sessionHandler.stopAckInterval()
+		ackCtx, cancelAck := context.WithTimeout(c.Logger.WithContext(context.WithoutCancel(ctx)), pairingAckFlushTimeout)
+		defer cancelAck()
+		c.sessionHandler.sendAckRequestContext(ackCtx)
 	})
 }

@@ -56,6 +56,7 @@ type AuthData struct {
 	// Marshaled instead of Cookies while the live cookies include changes from rejected
 	// responses, so that unrelated saves only persist accepted changes.
 	lastAcceptedCookies map[string]string
+	tokenLock           sync.RWMutex
 }
 
 type marshalableAuthData AuthData
@@ -63,6 +64,8 @@ type marshalableAuthData AuthData
 func (ad *AuthData) MarshalJSON() ([]byte, error) {
 	ad.CookiesLock.RLock()
 	defer ad.CookiesLock.RUnlock()
+	ad.tokenLock.RLock()
+	defer ad.tokenLock.RUnlock()
 	if ad.lastAcceptedCookies != nil {
 		return json.Marshal(struct {
 			*marshalableAuthData
@@ -70,6 +73,45 @@ func (ad *AuthData) MarshalJSON() ([]byte, error) {
 		}{(*marshalableAuthData)(ad), ad.lastAcceptedCookies})
 	}
 	return json.Marshal((*marshalableAuthData)(ad))
+}
+
+type authSnapshot struct {
+	browser      *gmproto.Device
+	mobile       *gmproto.Device
+	token        []byte
+	expiry       time.Time
+	ttl          int64
+	pairingID    uuid.UUID
+	destPairedAt time.Time
+}
+
+func (ad *AuthData) snapshot() authSnapshot {
+	if ad == nil {
+		return authSnapshot{}
+	}
+	ad.tokenLock.RLock()
+	defer ad.tokenLock.RUnlock()
+	return authSnapshot{
+		browser:      ad.Browser,
+		mobile:       ad.Mobile,
+		token:        ad.TachyonAuthToken,
+		expiry:       ad.TachyonExpiry,
+		ttl:          ad.TachyonTTL,
+		pairingID:    ad.PairingID,
+		destPairedAt: ad.DestPairedAt,
+	}
+}
+
+func (ad *AuthData) GetTachyonAuthToken() []byte {
+	return ad.snapshot().token
+}
+
+func (ad *AuthData) GetPairingID() uuid.UUID {
+	return ad.snapshot().pairingID
+}
+
+func (ad *AuthData) GetMobile() *gmproto.Device {
+	return ad.snapshot().mobile
 }
 
 func (ad *AuthData) SetCookies(cookies map[string]string) {
@@ -84,12 +126,15 @@ func (ad *AuthData) CopyForRepair() *AuthData {
 	ad.CookiesLock.RLock()
 	newAD.Cookies = maps.Clone(ad.Cookies)
 	ad.CookiesLock.RUnlock()
+	ad.tokenLock.RLock()
 	newAD.DestPhoneID = ad.DestPhoneID
 	newAD.DestPairedAt = ad.DestPairedAt
+	ad.tokenLock.RUnlock()
 	return newAD
 }
 
 func (ad *AuthData) ClearPairing() {
+	ad.tokenLock.Lock()
 	ad.Browser = nil
 	ad.Mobile = nil
 	ad.TachyonAuthToken = nil
@@ -97,6 +142,7 @@ func (ad *AuthData) ClearPairing() {
 	ad.TachyonTTL = 0
 	ad.WebEncryptionKey = nil
 	ad.PairingID = uuid.Nil
+	ad.tokenLock.Unlock()
 }
 
 func (ad *AuthData) AddCookiesToRequest(req *http.Request) {
@@ -216,11 +262,11 @@ type Client struct {
 	evHandler      EventHandler
 	sessionHandler *SessionHandler
 
+	longPollLock    sync.Mutex
 	longPollingConn atomic.Pointer[io.ReadCloser]
-	listenID        int
-	skipCount       int
+	longPollCancel  context.CancelFunc
+	listenID        int64
 	hmacFailures    atomic.Int32
-	disconnecting   bool
 
 	pingInterval             time.Duration
 	alertTimeoutCount        int
@@ -260,6 +306,7 @@ func NewAuthData() *AuthData {
 func NewClient(authData *AuthData, pk *PushKeys, logger zerolog.Logger, httpSettings exhttp.ClientSettings) *Client {
 	sessionHandler := &SessionHandler{
 		responseWaiters:   make(map[string]chan<- *IncomingRPCMessage),
+		ackSendLock:       exsync.NewChanMutex(),
 		getUpdatesWaiters: exsync.NewMap[context.Context, context.CancelCauseFunc](),
 		getUpdatesLock:    exsync.NewChanMutex(),
 	}
@@ -334,9 +381,11 @@ func (c *Client) SetDataReceiveCheckInterval(interval time.Duration) {
 func (c *Client) checkLoggedIn() error {
 	if c == nil {
 		return ErrClientIsNil
-	} else if c.AuthData.TachyonAuthToken == nil {
+	}
+	snap := c.AuthData.snapshot()
+	if snap.token == nil {
 		return fmt.Errorf("no auth token")
-	} else if c.AuthData.Browser == nil {
+	} else if snap.browser == nil {
 		return fmt.Errorf("not logged in")
 	}
 	return nil
@@ -350,7 +399,8 @@ func (c *Client) startLongPolling(ctx context.Context) {
 	//	return fmt.Errorf("failed to get web encryption key: %w", err)
 	//}
 	//c.updateWebEncryptionKey(webEncryptionKeyResponse.GetKey())
-	go c.doLongPoll(ctx, true, false, c.postConnect)
+	poll := c.beginLongPoll(ctx)
+	go c.doLongPoll(poll, ctx, true, false, c.postConnect)
 	c.sessionHandler.startAckInterval()
 }
 
@@ -362,7 +412,7 @@ func (c *Client) Connect(ctx context.Context) error {
 	// Refresh the auth token here rather than leaving it to the long polling loop, so that
 	// callers connecting for the first time (i.e. right after logging in) find out about
 	// bad credentials synchronously.
-	err := c.refreshAuthToken(nil)
+	err := c.refreshAuthToken(ctx, nil)
 	if err != nil {
 		if isFatalRefreshError(err) {
 			return fmt.Errorf("failed to refresh auth token: %w", err)
@@ -377,7 +427,8 @@ func (c *Client) ConnectBackground(ctx context.Context) error {
 	if err := c.checkLoggedIn(); err != nil {
 		return err
 	}
-	cleanExit := c.doLongPoll(ctx, true, true, nil)
+	poll := c.beginLongPoll(ctx)
+	cleanExit := c.doLongPoll(poll, ctx, true, true, nil)
 	c.sessionHandler.sendAckRequest()
 	if !cleanExit {
 		return fmt.Errorf("polling exited uncleanly")
@@ -385,25 +436,44 @@ func (c *Client) ConnectBackground(ctx context.Context) error {
 	return nil
 }
 
-func (c *Client) postConnect() {
-	time.Sleep(2 * time.Second)
-	if c.skipCount > 0 {
-		c.Logger.Warn().Int("skip_count", c.skipCount).Msg("Skip count is non-zero in postConnect, waiting longer")
-		for i := 0; i < 3 && c.skipCount > 0; i++ {
-			time.Sleep(1 * time.Second)
+func (c *Client) postConnect(ctx context.Context, inStartupBatch *atomic.Bool) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(2 * time.Second):
+	}
+	if inStartupBatch.Load() {
+		c.Logger.Warn().Msg("Startup batch still in progress in postConnect, waiting longer")
+		for i := 0; i < 3 && inStartupBatch.Load(); i++ {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(1 * time.Second):
+			}
 		}
-		if c.skipCount > 0 {
-			c.Logger.Warn().Int("skip_count", c.skipCount).Msg("Skip count is still non-zero")
+		if inStartupBatch.Load() {
+			c.Logger.Warn().Msg("Startup batch still in progress")
 		}
 		c.triggerEvent(&events.HackySetActiveMayFail{})
 	}
-	ctx := c.Logger.WithContext(context.TODO())
+	if ctx.Err() != nil {
+		return
+	}
 	c.Logger.Debug().Msg("Sending acks before get updates request")
-	c.sessionHandler.sendAckRequest()
-	time.Sleep(1 * time.Second)
+	ackCtx, cancelAck := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	c.sessionHandler.sendAckRequestContext(ackCtx)
+	cancelAck()
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(1 * time.Second):
+	}
 	c.Logger.Debug().Msg("Sending get updates request")
 	err := c.SetActiveSession(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
 		c.Logger.Err(err).Msg("Failed to set active session")
 		c.triggerEvent(&events.PingFailed{
 			Error: fmt.Errorf("failed to set active session: %w", err),
@@ -430,7 +500,9 @@ func (c *Client) postConnect() {
 	}()
 	bugleRes, err := c.IsBugleDefault(ctx)
 	close(doneChan)
-	if errors.Is(err, ErrPhoneNotResponding) {
+	if ctx.Err() != nil {
+		return
+	} else if errors.Is(err, ErrPhoneNotResponding) {
 		c.Logger.Warn().Err(err).Msg("Failed to check bugle default")
 		return
 	} else if err != nil {
@@ -469,7 +541,7 @@ func (c *Client) IsConnected() bool {
 }
 
 func (c *Client) IsLoggedIn() bool {
-	return c != nil && c.AuthData != nil && c.AuthData.Browser != nil && c.AuthData.HasCookies()
+	return c != nil && c.AuthData != nil && c.AuthData.snapshot().browser != nil && c.AuthData.HasCookies()
 }
 
 func (c *Client) Reconnect(ctx context.Context) error {
@@ -550,15 +622,18 @@ func (c *Client) diffVersionFormat(curr *gmproto.ConfigVersion, latest *gmproto.
 }
 
 func (c *Client) updateTachyonAuthToken(data *gmproto.TokenData) {
-	c.AuthData.TachyonAuthToken = data.GetTachyonAuthToken()
 	validForDuration := time.Duration(data.GetTTL()) * time.Microsecond
 	if validForDuration == 0 {
 		validForDuration = 24 * time.Hour
 	}
-	c.AuthData.TachyonExpiry = time.Now().UTC().Add(validForDuration)
+	expiry := time.Now().UTC().Add(validForDuration)
+	c.AuthData.tokenLock.Lock()
+	c.AuthData.TachyonAuthToken = data.GetTachyonAuthToken()
+	c.AuthData.TachyonExpiry = expiry
 	c.AuthData.TachyonTTL = validForDuration.Microseconds()
+	c.AuthData.tokenLock.Unlock()
 	c.Logger.Debug().
-		Time("tachyon_expiry", c.AuthData.TachyonExpiry).
+		Time("tachyon_expiry", expiry).
 		Int64("valid_for", data.GetTTL()).
 		Msg("Updated tachyon token")
 }
@@ -571,7 +646,7 @@ type PushKeys struct {
 
 func (c *Client) RegisterPush(ctx context.Context, keys *PushKeys) error {
 	if c.PushKeys == nil || c.PushKeys.URL != keys.URL {
-		err := c.refreshAuthToken(keys)
+		err := c.refreshAuthToken(ctx, keys)
 		if err != nil {
 			return fmt.Errorf("failed to refresh auth token: %w", err)
 		}
@@ -602,8 +677,9 @@ func isFatalRefreshError(err error) bool {
 	return false
 }
 
-func (c *Client) refreshAuthToken(pushKeyOverride *PushKeys) error {
-	if c.AuthData.Browser == nil || (time.Until(c.AuthData.TachyonExpiry) > RefreshTachyonBuffer && pushKeyOverride == nil) {
+func (c *Client) refreshAuthToken(ctx context.Context, pushKeyOverride *PushKeys) error {
+	snap := c.AuthData.snapshot()
+	if snap.browser == nil || (time.Until(snap.expiry) > RefreshTachyonBuffer && pushKeyOverride == nil) {
 		return nil
 	}
 	jwk := c.AuthData.RefreshKey
@@ -637,7 +713,7 @@ func (c *Client) refreshAuthToken(pushKeyOverride *PushKeys) error {
 		}
 	}
 	c.Logger.Debug().
-		Time("tachyon_expiry", c.AuthData.TachyonExpiry).
+		Time("tachyon_expiry", snap.expiry).
 		Bool("force_refresh", pushKeyOverride != nil).
 		Bool("include_push_keys", moreParams.GetPushReg() != nil).
 		Msg("Refreshing auth token")
@@ -645,11 +721,11 @@ func (c *Client) refreshAuthToken(pushKeyOverride *PushKeys) error {
 	payload := &gmproto.RegisterRefreshRequest{
 		MessageAuth: &gmproto.AuthMessage{
 			RequestID:        requestID,
-			TachyonAuthToken: c.AuthData.TachyonAuthToken,
+			TachyonAuthToken: snap.token,
 			Network:          c.AuthData.AuthNetwork(),
 			ConfigVersion:    util.ConfigMessage,
 		},
-		CurrBrowserDevice: c.AuthData.Browser,
+		CurrBrowserDevice: snap.browser,
 		UnixTimestamp:     timestamp,
 		Signature:         sig,
 		Parameters: &gmproto.RegisterRefreshRequest_Parameters{
@@ -660,7 +736,7 @@ func (c *Client) refreshAuthToken(pushKeyOverride *PushKeys) error {
 	}
 
 	resp, err := typedHTTPResponse[*gmproto.RegisterRefreshResponse](
-		c.makeProtobufHTTPRequest(util.RegisterRefreshURL, payload, ContentTypePBLite),
+		c.makeProtobufHTTPRequestContext(c.Logger.WithContext(ctx), util.RegisterRefreshURL, payload, ContentTypePBLite, false),
 	)
 	if err != nil {
 		return err

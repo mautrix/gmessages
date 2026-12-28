@@ -603,7 +603,7 @@ func (gc *GMClient) invalidateSessionIfCredentialError(ctx context.Context, err 
 		go gc.invalidateSession(ctx, state, true, false)
 	case errors.As(err, &httpErr) && httpErr.Action == "polling" && httpErr.Resp.StatusCode == http.StatusUnauthorized:
 		state.Error = GMLoggedOut401
-		if sess := gc.Meta.Session; sess != nil && isWorkspaceEmail(sess.Mobile.GetSourceID()) {
+		if sess := gc.Meta.Session; sess != nil && isWorkspaceEmail(sess.GetMobile().GetSourceID()) {
 			state.Error = GMLoggedOutWorkspaceSession
 		}
 		go gc.invalidateSession(ctx, state, false, true)
