@@ -2,6 +2,9 @@
 	if (location.hostname !== "messages.google.com") {
 		return new Promise(() => {})
 	}
+	if (globalThis.mautrixBotGuard) {
+		return globalThis.mautrixBotGuard
+	}
 	const finish = (value) => ({ botguard_token: JSON.stringify(value) })
 	const mint = async () => {
 		let config
@@ -39,17 +42,15 @@
 		if (!scriptURL || !program || !globalName) {
 			return finish({ error: `unexpected Waa/Create response (status ${createResp.status})` })
 		}
-		if (!globalThis[globalName]) {
-			const src = new URL(scriptURL, "https://www.google.com").href
-			const policy = globalThis.trustedTypes?.createPolicy("botguard-js-src", { createScriptURL: () => src })
-			await new Promise((resolve, reject) => {
-				const script = document.createElement("script")
-				script.src = policy ? policy.createScriptURL(src) : src
-				script.onload = resolve
-				script.onerror = () => reject(new Error("failed to load BotGuard interpreter"))
-				;(document.head || document.documentElement).appendChild(script)
-			})
-		}
+		const src = new URL(scriptURL, "https://www.google.com").href
+		const policy = globalThis.trustedTypes?.createPolicy("botguard-js-src", { createScriptURL: () => src })
+		await new Promise((resolve, reject) => {
+			const script = document.createElement("script")
+			script.src = policy ? policy.createScriptURL(src) : src
+			script.onload = resolve
+			script.onerror = () => reject(new Error("failed to load BotGuard interpreter"))
+			;(document.head || document.documentElement).appendChild(script)
+		})
 		const snapshot = await new Promise((resolve) => {
 			globalThis[globalName].a(program, resolve, true, undefined, () => {}, [[], []], undefined, false, [() => {}, () => {}, () => {}, () => {}])
 		})
@@ -60,6 +61,12 @@
 		).join("")
 		const bindings = { selfId: await hash(email), salt: await hash("") }
 		const token = await new Promise((resolve) => snapshot(resolve, [bindings]))
+		if (typeof token !== "string" || !token) {
+			return finish({ error: "BotGuard returned empty token" })
+		}
+		if (token === program) {
+			return finish({ error: `BotGuard interpreter did not accept program (prefix ${program.slice(0, 3)}, length ${token.length})` })
+		}
 		const uaData = navigator.userAgentData
 		return finish({
 			token,
@@ -71,5 +78,5 @@
 		})
 	}
 	const timeout = new Promise((resolve) => setTimeout(() => resolve(finish({ error: "timed out" })), 25000))
-	return Promise.race([mint().catch((err) => finish({ error: String(err) })), timeout])
+	return (globalThis.mautrixBotGuard = Promise.race([mint().catch((err) => finish({ error: String(err) })), timeout]))
 })()
