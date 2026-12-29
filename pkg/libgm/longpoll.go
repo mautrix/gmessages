@@ -37,6 +37,13 @@ const reconnectAfterTimeouts = 3
 // reopening it counts as a gap where events may have been missed.
 const longPollGapCatchUp = 1 * time.Minute
 
+const authRecheckCooldown = 1 * time.Minute
+
+type longPollRecheck struct {
+	cancel    context.CancelFunc
+	triggered atomic.Bool
+}
+
 var pingIDCounter atomic.Uint64
 
 // phoneLiveness tracks whether the phone (for this bridge client) is responding
@@ -583,6 +590,11 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
 		log.Debug().Int("statusCode", resp.StatusCode).Msg("Long polling opened")
 		connPtr := &resp.Body
 		c.longPollingConn.Store(connPtr)
+		var recheck *longPollRecheck
+		if loggedIn && !background {
+			recheck = &longPollRecheck{cancel: cancel}
+			c.longPollingRecheck.Store(recheck)
+		}
 		if loggedIn && !disconnectedAt.IsZero() && time.Since(disconnectedAt) > longPollGapCatchUp {
 			// Events the phone sent while the connection was down may not be redelivered.
 			log.Warn().
@@ -594,8 +606,11 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
 			go onFirstConnect()
 			onFirstConnect = nil
 		}
-		cleanClose := c.readLongPoll(&log, resp.Body, background, cancel)
+		cleanClose := c.readLongPoll(&log, resp.Body, background, cancel, recheck)
 		cancel()
+		if recheck != nil {
+			c.longPollingRecheck.CompareAndSwap(recheck, nil)
+		}
 		c.longPollingConn.CompareAndSwap(connPtr, nil)
 		if background {
 			return cleanClose
@@ -605,7 +620,7 @@ func (c *Client) doLongPoll(ctx context.Context, loggedIn, background bool, onFi
 	return true
 }
 
-func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background bool, cancel context.CancelFunc) bool {
+func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background bool, cancel context.CancelFunc, recheck *longPollRecheck) bool {
 	defer rc.Close()
 	c.disconnecting = false
 	reader := bufio.NewReader(rc)
@@ -665,7 +680,7 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background 
 		lastRead = time.Now()
 		if err != nil {
 			var logEvt *zerolog.Event
-			if (errors.Is(err, io.EOF) && expectEOF) || c.disconnecting {
+			if (errors.Is(err, io.EOF) && expectEOF) || c.disconnecting || (recheck != nil && recheck.triggered.Load()) {
 				logEvt = log.Trace()
 			} else {
 				logEvt = log.Warn()
@@ -722,11 +737,32 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background 
 	}
 }
 
+func (c *Client) recheckLongPollOnAuthError() {
+	if c == nil {
+		return
+	}
+	recheck := c.longPollingRecheck.Load()
+	if recheck == nil {
+		return
+	}
+	now := time.Now().UnixNano()
+	if last := c.lastAuthRecheck.Load(); last != 0 && time.Duration(now-last) < authRecheckCooldown {
+		return
+	}
+	if !recheck.triggered.CompareAndSwap(false, true) {
+		return
+	}
+	c.lastAuthRecheck.Store(now)
+	c.Logger.Debug().Msg("Rechecking long polling connection after authentication error")
+	recheck.cancel()
+}
+
 func (c *Client) closeLongPolling() {
 	if c == nil {
 		return
 	}
 	conn := c.longPollingConn.Swap(nil)
+	c.longPollingRecheck.Store(nil)
 	c.Logger.Debug().
 		Int("current_listen_id", c.listenID).
 		Bool("connection_open", conn != nil).

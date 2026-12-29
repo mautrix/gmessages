@@ -92,6 +92,9 @@ func (s *SessionHandler) postMessage(ctx context.Context, payload proto.Message)
 	_, err := typedHTTPResponse[*gmproto.OutgoingRPCResponse](
 		s.client.makeProtobufHTTPRequestContext(ctx, url, payload, ContentTypePBLite, false),
 	)
+	if errors.Is(err, events.ErrInvalidCredentials) {
+		s.client.recheckLongPollOnAuthError()
+	}
 	if !errors.Is(err, events.ErrCallerNoPermission) {
 		s.permissionDenials.Store(0)
 	} else if s.permissionDenials.Add(1) == permissionDeniedLimit {
@@ -452,6 +455,9 @@ func (s *SessionHandler) sendAckRequest() {
 		s.client.makeProtobufHTTPRequest(url, payload, ContentTypePBLite),
 	)
 	if err != nil {
+		if errors.Is(err, events.ErrInvalidCredentials) {
+			s.client.recheckLongPollOnAuthError()
+		}
 		// Unacked messages may stall event delivery, so re-queue them to retry on the next tick.
 		s.ackMapLock.Lock()
 		if len(dataToAck)+len(s.ackMap) <= maxQueuedAcks {
