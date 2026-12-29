@@ -597,12 +597,18 @@ func (gc *GMClient) invalidateSessionIfCredentialError(ctx context.Context, err 
 		go gc.invalidateSession(ctx, state, true, false)
 	case errors.Is(err, events.ErrInvalidCredentials):
 		state.Error = GMLoggedOutInvalidCreds
+		if sess := gc.Meta.Session; sess != nil && isWorkspaceEmail(sess.Mobile.GetSourceID()) {
+			state.Error = GMLoggedOutWorkspaceSession
+		}
 		go gc.invalidateSession(ctx, state, false, true)
 	case errors.Is(err, libgm.ErrPairingPermissionDenied):
 		state.Error = GMUnpaired403
 		go gc.invalidateSession(ctx, state, true, false)
-	case errors.As(err, &httpErr) && httpErr.Action == "polling" && httpErr.Resp.StatusCode == http.StatusUnauthorized:
-		state.Error = GMLoggedOut401
+	case errors.As(err, &httpErr) && httpErr.Resp != nil && httpErr.Resp.StatusCode == http.StatusUnauthorized:
+		state.Error = GMLoggedOutInvalidCreds
+		if httpErr.Action == "polling" {
+			state.Error = GMLoggedOut401
+		}
 		if sess := gc.Meta.Session; sess != nil && isWorkspaceEmail(sess.Mobile.GetSourceID()) {
 			state.Error = GMLoggedOutWorkspaceSession
 		}

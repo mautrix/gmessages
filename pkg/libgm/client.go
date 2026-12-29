@@ -216,11 +216,12 @@ type Client struct {
 	evHandler      EventHandler
 	sessionHandler *SessionHandler
 
-	longPollingConn atomic.Pointer[io.ReadCloser]
-	listenID        int
-	skipCount       int
-	hmacFailures    atomic.Int32
-	disconnecting   bool
+	longPollingConn    atomic.Pointer[io.ReadCloser]
+	longPollingRecheck atomic.Pointer[longPollRecheck]
+	listenID           int
+	skipCount          int
+	hmacFailures       atomic.Int32
+	disconnecting      bool
 
 	pingInterval             time.Duration
 	alertTimeoutCount        int
