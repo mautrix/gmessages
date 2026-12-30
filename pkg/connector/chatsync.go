@@ -172,7 +172,8 @@ func (gc *GMClient) SyncConversations(ctx context.Context, lastDataReceived time
 		return false, err
 	}
 	gc.lastConversationList.Store(time.Now().UnixMilli())
-	gc.resetMissedEventsBackoff()
+	gc.conversationListSuccessGen.Add(1)
+	gc.resetMissedEventsBackoff(false)
 	log.Info().Int("count", len(convs)).Msg("Syncing conversations")
 	var newestMessageTS time.Time
 	if !lastDataReceived.IsZero() {
@@ -207,6 +208,9 @@ func (gc *GMClient) SyncConversations(ctx context.Context, lastDataReceived time
 		log.Debug().Msg("Minimal sync with no recent messages, not syncing conversations")
 		return
 	}
+	gc.missedEventsLock.Lock()
+	gc.missedEventsFullResyncPending = false
+	gc.missedEventsLock.Unlock()
 	for _, conv := range convs {
 		gc.chatInfoCache.GetOrSet(conv.ConversationID, conv)
 		gc.syncConversation(ctx, conv, "sync")
@@ -269,15 +273,16 @@ func (gc *GMClient) syncChatList(ctx context.Context) {
 	log.Info().Int("chat_count", chatCount).Msg("Initial chat list sync complete")
 }
 
-func (gc *GMClient) resyncAfterDataResume(ctx context.Context, lastDataReceived time.Time) {
-	if lastDataReceived.IsZero() {
+func (gc *GMClient) resyncAfterDataResume(ctx context.Context, lastDataReceived time.Time, minimalSync bool) {
+	if minimalSync && lastDataReceived.IsZero() {
 		return
 	}
 	gc.runInMessageOrder(func() {
 		zerolog.Ctx(ctx).Debug().
 			Time("last_data_received", lastDataReceived).
+			Bool("minimal_sync", minimalSync).
 			Msg("Data resumed after quiet period, checking for missed events")
-		gc.syncMissedEvents(ctx, lastDataReceived, true)
+		gc.syncMissedEvents(ctx, lastDataReceived, minimalSync)
 	})
 }
 
@@ -312,47 +317,55 @@ const (
 	missedEventsRetryMaxBackoff     = 30 * time.Minute
 )
 
-func (gc *GMClient) resetMissedEventsBackoff() {
+func (gc *GMClient) resetMissedEventsBackoff(clearFullResyncPending bool) {
 	gc.missedEventsLock.Lock()
 	gc.missedEventsRetryAfter = time.Time{}
 	gc.missedEventsFailStreak = 0
 	gc.missedEventsAccountChanged = false
+	if clearFullResyncPending {
+		gc.missedEventsFullResyncPending = false
+	}
 	gc.missedEventsLock.Unlock()
 }
 
-func (gc *GMClient) consumeDataResume(now, dataTS time.Time) (anchor time.Time, shouldResync bool) {
+func (gc *GMClient) consumeDataResume(now, dataTS time.Time) (anchor time.Time, minimalSync bool, shouldResync bool) {
 	gc.missedEventsLock.Lock()
 	defer gc.missedEventsLock.Unlock()
-	if !gc.noDataReceivedRecently {
+	if !gc.noDataReceivedRecently && !gc.missedEventsFullResyncPending {
 		if dataTS.After(gc.lastDataReceived) {
 			gc.lastDataReceived = dataTS
 		}
-		return time.Time{}, false
+		return time.Time{}, true, false
 	}
 	if !gc.missedEventsRetryAfter.IsZero() && now.Before(gc.missedEventsRetryAfter) {
-		return time.Time{}, false
+		return time.Time{}, true, false
 	}
 	anchor = gc.lastDataReceived
+	minimalSync = !gc.missedEventsFullResyncPending
 	gc.noDataReceivedRecently = false
-	gc.lastDataReceived = dataTS
-	return anchor, true
+	gc.missedEventsFullResyncPending = false
+	if dataTS.After(gc.lastDataReceived) {
+		gc.lastDataReceived = dataTS
+	}
+	return anchor, minimalSync, true
 }
 
-func (gc *GMClient) recordMissedEventsFailure(startMS int64, lastDataReceived time.Time, err error) {
-	if errors.Is(err, libgm.ErrConnectionClosed) || errors.Is(err, libgm.ErrClientIsNil) {
-		return
-	}
+func (gc *GMClient) recordMissedEventsFailure(startGen uint64, lastDataReceived time.Time, minimalSync bool, err error) {
 	gc.missedEventsLock.Lock()
 	defer gc.missedEventsLock.Unlock()
-	if gc.lastConversationList.Load() >= startMS {
+	if gc.conversationListSuccessGen.Load() != startGen {
 		return
 	}
-	gc.missedEventsFailStreak++
-	backoff := min(missedEventsRetryInitialBackoff<<min(gc.missedEventsFailStreak-1, 4), missedEventsRetryMaxBackoff)
-	gc.missedEventsRetryAfter = time.Now().Add(backoff)
-	if errors.Is(err, libgm.ErrResponseWasAccountChange) {
-		gc.missedEventsAccountChanged = true
-		return
+	if !errors.Is(err, libgm.ErrConnectionClosed) && !errors.Is(err, libgm.ErrClientIsNil) {
+		gc.missedEventsFailStreak++
+		backoff := min(missedEventsRetryInitialBackoff<<min(gc.missedEventsFailStreak-1, 4), missedEventsRetryMaxBackoff)
+		gc.missedEventsRetryAfter = time.Now().Add(backoff)
+		if errors.Is(err, libgm.ErrResponseWasAccountChange) {
+			gc.missedEventsAccountChanged = true
+		}
+	}
+	if !minimalSync {
+		gc.missedEventsFullResyncPending = true
 	}
 	if lastDataReceived.IsZero() {
 		return
@@ -370,31 +383,36 @@ func (gc *GMClient) syncConversationsWithBackoff(ctx context.Context, lastDataRe
 	if inBackoff {
 		return
 	}
-	startMS := time.Now().UnixMilli()
+	startGen := gc.conversationListSuccessGen.Load()
 	if _, err := gc.SyncConversations(ctx, lastDataReceived, minimalSync); err != nil {
-		gc.recordMissedEventsFailure(startMS, time.Time{}, err)
+		gc.recordMissedEventsFailure(startGen, time.Time{}, minimalSync, err)
 	}
 }
 
 func (gc *GMClient) syncMissedEvents(ctx context.Context, lastDataReceived time.Time, minimalSync bool) {
-	if minimalSync {
-		gc.missedEventsLock.Lock()
-		inBackoff := !gc.missedEventsRetryAfter.IsZero() && time.Now().Before(gc.missedEventsRetryAfter)
-		if inBackoff {
-			if !lastDataReceived.IsZero() && !gc.missedEventsAccountChanged {
-				gc.noDataReceivedRecently = true
-				if gc.lastDataReceived.IsZero() || lastDataReceived.Before(gc.lastDataReceived) {
-					gc.lastDataReceived = lastDataReceived
-				}
+	gc.missedEventsLock.Lock()
+	inBackoff := !gc.missedEventsRetryAfter.IsZero() && time.Now().Before(gc.missedEventsRetryAfter)
+	if inBackoff && (minimalSync || gc.missedEventsAccountChanged) {
+		if !minimalSync {
+			gc.missedEventsFullResyncPending = true
+		}
+		if !lastDataReceived.IsZero() {
+			gc.noDataReceivedRecently = true
+			if gc.lastDataReceived.IsZero() || lastDataReceived.Before(gc.lastDataReceived) {
+				gc.lastDataReceived = lastDataReceived
 			}
-			gc.missedEventsLock.Unlock()
-			return
 		}
 		gc.missedEventsLock.Unlock()
+		return
 	}
-	startMS := time.Now().UnixMilli()
+	if gc.missedEventsFullResyncPending {
+		minimalSync = false
+		gc.missedEventsFullResyncPending = false
+	}
+	gc.missedEventsLock.Unlock()
+	startGen := gc.conversationListSuccessGen.Load()
 	if _, err := gc.SyncConversations(ctx, lastDataReceived, minimalSync); err != nil {
-		gc.recordMissedEventsFailure(startMS, lastDataReceived, err)
+		gc.recordMissedEventsFailure(startGen, lastDataReceived, minimalSync, err)
 	}
 }
 
@@ -534,19 +552,19 @@ func (gc *GMClient) recoverReceiveStall(ctx context.Context) {
 		gc.missedEventsLock.Lock()
 		noData := gc.noDataReceivedRecently
 		anchor := gc.lastDataReceived
-		accountChangedInBackoff := gc.missedEventsAccountChanged && !gc.missedEventsRetryAfter.IsZero() && time.Now().Before(gc.missedEventsRetryAfter)
+		inBackoff := !gc.missedEventsRetryAfter.IsZero() && time.Now().Before(gc.missedEventsRetryAfter)
 		gc.missedEventsLock.Unlock()
 		if !noData {
 			log.Debug().Msg("Data started flowing again, no stall recovery needed")
 			return
 		}
-		if anchor.IsZero() || accountChangedInBackoff {
+		if anchor.IsZero() || inBackoff {
 			return
 		}
-		startMS := time.Now().UnixMilli()
+		startGen := gc.conversationListSuccessGen.Load()
 		foundGap, err := gc.SyncConversations(ctx, anchor, true)
 		if err != nil {
-			gc.recordMissedEventsFailure(startMS, time.Time{}, err)
+			gc.recordMissedEventsFailure(startGen, time.Time{}, true, err)
 			return
 		}
 		if !foundGap {

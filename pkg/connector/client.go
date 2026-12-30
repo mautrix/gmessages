@@ -65,36 +65,38 @@ type GMClient struct {
 	directMediaRefreshWaiters  *exsync.Map[fullMediaRequestKey, chan *gmproto.MediaContent]
 	directMediaRefreshFailures *exsync.Map[fullMediaRequestKey, directMediaRefreshFailure]
 
-	longPollingError           error
-	browserInactiveType        status.BridgeStateErrorCode
-	SwitchedToGoogleLogin      bool
-	batteryLow                 bool
-	mobileData                 bool
-	PhoneResponding            bool
-	ready                      bool
-	sessionID                  string
-	batteryLowAlertSent        time.Time
-	didHackySetActive          bool
-	missedEventsLock           sync.Mutex
-	noDataReceivedRecently     bool
-	lastDataReceived           time.Time
-	missedEventsRetryAfter     time.Time
-	missedEventsFailStreak     int
-	missedEventsAccountChanged bool
-	syncingConversations       atomic.Bool
-	syncingMobileDatabase      atomic.Bool
-	pushThrottled              atomic.Bool
-	pushThrottleStarted        time.Time
-	pushThrottleAnchor         time.Time
-	lastPushThrottleEnd        time.Time
-	pendingSendResyncPending   atomic.Bool
-	phoneHasNoSIM              atomic.Bool
-	stallRecoveryRunning       atomic.Bool
-	phoneCheckRunning          atomic.Bool
-	lastConversationList       atomic.Int64
-	pushStreamGen              atomic.Uint64
-	pushStreamStart            atomic.Int64
-	avatarFetchTimedOutAt      atomic.Int64
+	longPollingError              error
+	browserInactiveType           status.BridgeStateErrorCode
+	SwitchedToGoogleLogin         bool
+	batteryLow                    bool
+	mobileData                    bool
+	PhoneResponding               bool
+	ready                         bool
+	sessionID                     string
+	batteryLowAlertSent           time.Time
+	didHackySetActive             bool
+	missedEventsLock              sync.Mutex
+	noDataReceivedRecently        bool
+	lastDataReceived              time.Time
+	missedEventsRetryAfter        time.Time
+	missedEventsFailStreak        int
+	missedEventsAccountChanged    bool
+	missedEventsFullResyncPending bool
+	syncingConversations          atomic.Bool
+	syncingMobileDatabase         atomic.Bool
+	pushThrottled                 atomic.Bool
+	pushThrottleStarted           time.Time
+	pushThrottleAnchor            time.Time
+	lastPushThrottleEnd           time.Time
+	pendingSendResyncPending      atomic.Bool
+	phoneHasNoSIM                 atomic.Bool
+	stallRecoveryRunning          atomic.Bool
+	phoneCheckRunning             atomic.Bool
+	lastConversationList          atomic.Int64
+	conversationListSuccessGen    atomic.Uint64
+	pushStreamGen                 atomic.Uint64
+	pushStreamStart               atomic.Int64
+	avatarFetchTimedOutAt         atomic.Int64
 
 	lastAggressiveSetActive   atomic.Int64
 	aggressiveSetActiveStreak atomic.Int32
@@ -188,7 +190,7 @@ func (gc *GMConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 
 func (gc *GMClient) Connect(ctx context.Context) {
 	gc.resetPushStream()
-	gc.resetMissedEventsBackoff()
+	gc.resetMissedEventsBackoff(true)
 	gc.pushThrottled.Store(false)
 	gc.pushThrottleStarted = time.Time{}
 	gc.pushThrottleAnchor = time.Time{}
@@ -295,7 +297,7 @@ func (gc *GMClient) Disconnect() {
 	gc.PhoneResponding = true
 	gc.batteryLow = false
 	gc.SwitchedToGoogleLogin = false
-	gc.resetMissedEventsBackoff()
+	gc.resetMissedEventsBackoff(true)
 	gc.ready = false
 	gc.browserInactiveType = ""
 	gc.pushThrottled.Store(false)

@@ -156,9 +156,9 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 	case *gmproto.Conversation:
 		gc.chatInfoCache.Set(evt.ConversationID, evt)
 		now := time.Now()
-		if anchor, shouldResync := gc.consumeDataResume(now, now); shouldResync {
+		if anchor, minimalSync, shouldResync := gc.consumeDataResume(now, now); shouldResync {
 			gc.resetPushStream()
-			gc.resyncAfterDataResume(ctx, anchor)
+			gc.resyncAfterDataResume(ctx, anchor, minimalSync)
 		}
 		gc.syncConversation(ctx, evt, "event")
 	//case *gmproto.Message:
@@ -177,9 +177,9 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 			}
 			gc.missedEventsLock.Unlock()
 			gc.endPushThrottle(ctx, fallbackAnchor)
-		} else if anchor, shouldResync := gc.consumeDataResume(now, dataTS); shouldResync {
+		} else if anchor, minimalSync, shouldResync := gc.consumeDataResume(now, dataTS); shouldResync {
 			gc.resetPushStream()
-			gc.resyncAfterDataResume(ctx, anchor)
+			gc.resyncAfterDataResume(ctx, anchor, minimalSync)
 		}
 		log.Debug().
 			Str("conversation_id", evt.GetConversationID()).
@@ -370,7 +370,24 @@ func (gc *GMClient) handleAccountChange(ctx context.Context, v *events.AccountCh
 			//go gc.sendMarkdownBridgeAlert(ctx, false, "Switched back to QR pairing, bridge should be reconnected")
 			// Assume connection is ready now even if it wasn't before
 			gc.ready = true
-			gc.resetMissedEventsBackoff()
+			gc.missedEventsLock.Lock()
+			gc.missedEventsRetryAfter = time.Time{}
+			gc.missedEventsFailStreak = 0
+			gc.missedEventsAccountChanged = false
+			shouldResync := gc.missedEventsFullResyncPending || (gc.noDataReceivedRecently && !gc.lastDataReceived.IsZero())
+			anchor := gc.lastDataReceived
+			minimalSync := !gc.missedEventsFullResyncPending
+			if shouldResync {
+				gc.noDataReceivedRecently = false
+				gc.missedEventsFullResyncPending = false
+				gc.lastDataReceived = time.Now()
+			}
+			gc.missedEventsLock.Unlock()
+			if shouldResync {
+				gc.runInMessageOrder(func() {
+					gc.syncMissedEvents(ctx, anchor, minimalSync)
+				})
+			}
 		}
 	}
 	gc.sendConnectedIfChanged()
@@ -384,7 +401,10 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 	// otherwise the resync won't have the right timestamp.
 	gc.missedEventsLock.Lock()
 	prevLastDataReceived := gc.lastDataReceived
-	if !gc.noDataReceivedRecently && v.GetAlertType() != gmproto.AlertType_PUSH_THROTTLE_STARTED && v.GetAlertType() != gmproto.AlertType_PUSH_THROTTLE_ENDED {
+	if !gc.noDataReceivedRecently &&
+		v.GetAlertType() != gmproto.AlertType_BROWSER_ACTIVE &&
+		v.GetAlertType() != gmproto.AlertType_PUSH_THROTTLE_STARTED &&
+		v.GetAlertType() != gmproto.AlertType_PUSH_THROTTLE_ENDED {
 		gc.lastDataReceived = time.Now()
 	}
 	gc.missedEventsLock.Unlock()
@@ -408,11 +428,21 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 		now := time.Now()
 		gc.missedEventsLock.Lock()
 		hadNoDataReceived := gc.noDataReceivedRecently
+		fullResyncPending := gc.missedEventsFullResyncPending
 		lastDataReceived := gc.lastDataReceived
 		inBackoff := !gc.missedEventsRetryAfter.IsZero() && now.Before(gc.missedEventsRetryAfter)
-		shouldSyncMissed := ((sessionIDChanged || wasInactive) && (!gc.missedEventsAccountChanged || !inBackoff)) || (hadNoDataReceived && !inBackoff)
-		if shouldSyncMissed || !hadNoDataReceived {
+		freshFullSync := sessionIDChanged || wasInactive
+		pendingSync := hadNoDataReceived || fullResyncPending
+		shouldSyncMissed := (freshFullSync && (!gc.missedEventsAccountChanged || !inBackoff)) || (pendingSync && !inBackoff)
+		suppressedByBackoff := (freshFullSync || pendingSync) && !shouldSyncMissed
+		if suppressedByBackoff {
+			if freshFullSync {
+				gc.missedEventsFullResyncPending = true
+				gc.noDataReceivedRecently = true
+			}
+		} else {
 			gc.noDataReceivedRecently = false
+			gc.missedEventsFullResyncPending = false
 			gc.lastDataReceived = now
 		}
 		gc.missedEventsLock.Unlock()
@@ -422,15 +452,16 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 				Str("new_session_id", newSessionID).
 				Bool("was_inactive", wasInactive).
 				Bool("had_no_data_received", hadNoDataReceived).
+				Bool("full_resync_pending", fullResyncPending).
 				Time("last_data_received", lastDataReceived).
 				Msg("Session ID changed for browser active event, resyncing")
 			gc.sessionID = newSessionID
-			minimalSync := !sessionIDChanged && !wasInactive
+			minimalSync := !freshFullSync && !fullResyncPending
 			gc.runInMessageOrder(func() {
 				gc.syncMissedEvents(ctx, lastDataReceived, minimalSync)
 			})
 			//go gc.sendMarkdownBridgeAlert(ctx, false, "Connected to Google Messages")
-		} else if !hadNoDataReceived {
+		} else if !suppressedByBackoff {
 			log.Debug().
 				Str("session_id", gc.sessionID).
 				Bool("was_inactive", wasInactive).
@@ -735,6 +766,7 @@ func (gc *GMClient) hackyResetActive() {
 	gc.missedEventsRetryAfter = time.Time{}
 	gc.missedEventsFailStreak = 0
 	gc.missedEventsAccountChanged = false
+	gc.missedEventsFullResyncPending = false
 	gc.missedEventsLock.Unlock()
 	time.Sleep(7 * time.Second)
 	if !gc.ready && gc.PhoneResponding && gc.Client != nil {
