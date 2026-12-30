@@ -41,7 +41,7 @@ import (
 const (
 	reconnectSyncCount   = 25
 	chatListPageSize     = 25
-	missedEventsPageSize = 5
+	missedEventsPageSize = 1
 	// chatListSyncPageDelay spaces out the chats synced once per login, so room creation and
 	// backfill requests for large inboxes don't all hit the phone at once.
 	chatListSyncPageDelay = 30 * time.Second
