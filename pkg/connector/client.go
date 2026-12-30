@@ -67,7 +67,6 @@ type GMClient struct {
 
 	longPollingError         error
 	browserInactiveType      status.BridgeStateErrorCode
-	SwitchedToGoogleLogin    bool
 	batteryLow               bool
 	mobileData               bool
 	PhoneResponding          bool
@@ -75,8 +74,13 @@ type GMClient struct {
 	sessionID                string
 	batteryLowAlertSent      time.Time
 	didHackySetActive        bool
+	missedEventsLock         sync.Mutex
+	SwitchedToGoogleLogin    bool
 	noDataReceivedRecently   bool
 	lastDataReceived         time.Time
+	missedEventsRetryAfter   time.Time
+	missedEventsFailStreak   int
+	missedEventsBackoffGen   uint64
 	syncingConversations     atomic.Bool
 	syncingMobileDatabase    atomic.Bool
 	pushThrottled            atomic.Bool
@@ -184,6 +188,7 @@ func (gc *GMConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 
 func (gc *GMClient) Connect(ctx context.Context) {
 	gc.resetPushStream()
+	gc.resetMissedEventsState(true)
 	gc.pushThrottled.Store(false)
 	gc.pushThrottleStarted = time.Time{}
 	gc.pushThrottleAnchor = time.Time{}
@@ -289,7 +294,7 @@ func (gc *GMClient) Disconnect() {
 	gc.longPollingError = errors.New("not connected")
 	gc.PhoneResponding = true
 	gc.batteryLow = false
-	gc.SwitchedToGoogleLogin = false
+	gc.resetMissedEventsState(true)
 	gc.ready = false
 	gc.browserInactiveType = ""
 	gc.pushThrottled.Store(false)

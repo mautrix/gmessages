@@ -35,6 +35,7 @@ import (
 	"maunium.net/go/mautrix/bridgev2/simplevent"
 
 	"go.mau.fi/mautrix-gmessages/pkg/connector/gmdb"
+	"go.mau.fi/mautrix-gmessages/pkg/libgm"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
 )
 
@@ -161,6 +162,9 @@ func (gc *GMClient) SyncConversations(ctx context.Context, lastDataReceived time
 				Msg("Conversation sync panicked")
 		}
 	}()
+	if gc.isSwitchedToGoogleLogin() {
+		return false, libgm.ErrResponseWasAccountChange
+	}
 	gc.syncingConversations.Store(true)
 	defer gc.syncingConversations.Store(false)
 	log := zerolog.Ctx(ctx)
@@ -171,6 +175,7 @@ func (gc *GMClient) SyncConversations(ctx context.Context, lastDataReceived time
 		return false, err
 	}
 	gc.lastConversationList.Store(time.Now().UnixMilli())
+	gc.clearMissedEventsBackoff()
 	log.Info().Int("count", len(convs)).Msg("Syncing conversations")
 	var newestMessageTS time.Time
 	if !lastDataReceived.IsZero() {
@@ -191,10 +196,14 @@ func (gc *GMClient) SyncConversations(ctx context.Context, lastDataReceived time
 	} else if minimalSync {
 		log.Warn().Msg("Minimal sync called without last data received time")
 	}
-	if foundGap && newestMessageTS.After(gc.lastDataReceived) {
-		// The sync below covers everything up to newestMessageTS, so advance the marker
-		// to avoid re-detecting the same gap on the next stall check.
-		gc.lastDataReceived = newestMessageTS
+	if foundGap {
+		gc.missedEventsLock.Lock()
+		if newestMessageTS.After(gc.lastDataReceived) {
+			// The sync below covers everything up to newestMessageTS, so advance the marker
+			// to avoid re-detecting the same gap on the next stall check.
+			gc.lastDataReceived = newestMessageTS
+		}
+		gc.missedEventsLock.Unlock()
 	}
 	if minimalSync {
 		gc.syncReadState(ctx, convs)
@@ -275,18 +284,34 @@ func (gc *GMClient) resyncAfterDataResume(ctx context.Context, lastDataReceived 
 	})
 }
 
-func (gc *GMClient) endPushThrottle(ctx context.Context, fallbackAnchor time.Time) {
+func (gc *GMClient) endPushThrottle(ctx context.Context, dataTS time.Time) {
 	gc.resetPushStream()
 	gc.pushThrottled.Store(false)
 	gc.lastPushThrottleEnd = time.Now()
+	gc.missedEventsLock.Lock()
 	anchor := gc.pushThrottleAnchor
-	if anchor.IsZero() || (!fallbackAnchor.IsZero() && fallbackAnchor.Before(anchor)) {
-		anchor = fallbackAnchor
+	if anchor.IsZero() || (!gc.lastDataReceived.IsZero() && gc.lastDataReceived.Before(anchor)) {
+		anchor = gc.lastDataReceived
 	}
+	switched := gc.SwitchedToGoogleLogin
+	blocked := gc.isMissedEventsSyncBlockedLocked(time.Now())
+	if blocked {
+		gc.rearmMissedEventsLocked(anchor)
+	} else {
+		gc.noDataReceivedRecently = false
+		if dataTS.After(gc.lastDataReceived) {
+			gc.lastDataReceived = dataTS
+		}
+	}
+	gc.missedEventsLock.Unlock()
 	gc.pushThrottleStarted = time.Time{}
 	gc.pushThrottleAnchor = time.Time{}
-	gc.resyncAfterPushThrottle(ctx, anchor)
-	go gc.resyncChatsWithPendingSends(context.WithoutCancel(ctx))
+	if !blocked {
+		gc.resyncAfterPushThrottle(ctx, anchor)
+	}
+	if !switched {
+		go gc.resyncChatsWithPendingSends(context.WithoutCancel(ctx))
+	}
 }
 
 func (gc *GMClient) resyncAfterPushThrottle(ctx context.Context, anchor time.Time) {
@@ -301,11 +326,123 @@ func (gc *GMClient) resyncAfterPushThrottle(ctx context.Context, anchor time.Tim
 	})
 }
 
-func (gc *GMClient) syncMissedEvents(ctx context.Context, lastDataReceived time.Time, minimalSync bool) {
-	if _, err := gc.SyncConversations(ctx, lastDataReceived, minimalSync); err != nil && !lastDataReceived.IsZero() {
-		gc.noDataReceivedRecently = true
-		gc.lastDataReceived = lastDataReceived
+const (
+	missedEventsRetryInitialBackoff = 2 * time.Minute
+	missedEventsRetryMaxBackoff     = 30 * time.Minute
+)
+
+func (gc *GMClient) isSwitchedToGoogleLogin() bool {
+	gc.missedEventsLock.Lock()
+	switched := gc.SwitchedToGoogleLogin
+	gc.missedEventsLock.Unlock()
+	return switched
+}
+
+func (gc *GMClient) inMissedEventsBackoffLocked(now time.Time) bool {
+	return !gc.missedEventsRetryAfter.IsZero() && now.Before(gc.missedEventsRetryAfter)
+}
+
+func (gc *GMClient) isMissedEventsSyncBlockedLocked(now time.Time) bool {
+	return gc.SwitchedToGoogleLogin || gc.inMissedEventsBackoffLocked(now)
+}
+
+func (gc *GMClient) rearmMissedEventsLocked(anchor time.Time) {
+	if anchor.IsZero() {
+		return
 	}
+	gc.noDataReceivedRecently = true
+	if gc.lastDataReceived.IsZero() || anchor.Before(gc.lastDataReceived) {
+		gc.lastDataReceived = anchor
+	}
+}
+
+func (gc *GMClient) clearMissedEventsBackoffLocked() {
+	gc.missedEventsBackoffGen++
+	gc.missedEventsRetryAfter = time.Time{}
+	gc.missedEventsFailStreak = 0
+}
+
+func (gc *GMClient) clearMissedEventsBackoff() {
+	gc.missedEventsLock.Lock()
+	gc.clearMissedEventsBackoffLocked()
+	gc.missedEventsLock.Unlock()
+}
+
+func (gc *GMClient) resetMissedEventsState(clearSwitched bool) {
+	gc.missedEventsLock.Lock()
+	gc.clearMissedEventsBackoffLocked()
+	gc.noDataReceivedRecently = false
+	gc.lastDataReceived = time.Time{}
+	if clearSwitched {
+		gc.SwitchedToGoogleLogin = false
+	}
+	gc.missedEventsLock.Unlock()
+}
+
+func (gc *GMClient) consumeDataResume(dataTS time.Time) (anchor time.Time, shouldResync bool) {
+	gc.missedEventsLock.Lock()
+	defer gc.missedEventsLock.Unlock()
+	if gc.SwitchedToGoogleLogin {
+		return time.Time{}, false
+	}
+	if !gc.noDataReceivedRecently {
+		if dataTS.After(gc.lastDataReceived) {
+			gc.lastDataReceived = dataTS
+		}
+		return time.Time{}, false
+	}
+	if gc.inMissedEventsBackoffLocked(time.Now()) {
+		return time.Time{}, false
+	}
+	anchor = gc.lastDataReceived
+	gc.noDataReceivedRecently = false
+	if dataTS.After(gc.lastDataReceived) {
+		gc.lastDataReceived = dataTS
+	}
+	return anchor, true
+}
+
+func (gc *GMClient) recordSyncFailure(startBackoffGen uint64, anchor time.Time, err error) {
+	gc.missedEventsLock.Lock()
+	defer gc.missedEventsLock.Unlock()
+	if errors.Is(err, libgm.ErrConnectionClosed) || errors.Is(err, libgm.ErrClientIsNil) {
+		return
+	}
+	if gc.missedEventsBackoffGen == startBackoffGen &&
+		!gc.SwitchedToGoogleLogin &&
+		(errors.Is(err, libgm.ErrPhoneNotResponding) || errors.Is(err, libgm.ErrResponseWasAccountChange)) {
+		gc.missedEventsFailStreak++
+		backoff := min(missedEventsRetryInitialBackoff<<min(gc.missedEventsFailStreak-1, 4), missedEventsRetryMaxBackoff)
+		gc.missedEventsRetryAfter = time.Now().Add(backoff)
+		gc.UserLogin.Log.Debug().
+			Int("fail_streak", gc.missedEventsFailStreak).
+			Dur("backoff", backoff).
+			Msg("Backing off conversation list sync after failure")
+	}
+	gc.rearmMissedEventsLocked(anchor)
+}
+
+func (gc *GMClient) syncConversationsWithBackoff(ctx context.Context, lastDataReceived time.Time, minimalSync, retryOnFailure, bypassBackoff bool) {
+	gc.missedEventsLock.Lock()
+	if gc.SwitchedToGoogleLogin || (!bypassBackoff && gc.inMissedEventsBackoffLocked(time.Now())) {
+		if retryOnFailure {
+			gc.rearmMissedEventsLocked(lastDataReceived)
+		}
+		gc.missedEventsLock.Unlock()
+		return
+	}
+	startBackoffGen := gc.missedEventsBackoffGen
+	gc.missedEventsLock.Unlock()
+	if _, err := gc.SyncConversations(ctx, lastDataReceived, minimalSync); err != nil {
+		if !retryOnFailure {
+			lastDataReceived = time.Time{}
+		}
+		gc.recordSyncFailure(startBackoffGen, lastDataReceived, err)
+	}
+}
+
+func (gc *GMClient) syncMissedEvents(ctx context.Context, lastDataReceived time.Time, minimalSync bool) {
+	gc.syncConversationsWithBackoff(ctx, lastDataReceived, minimalSync, true, false)
 }
 
 // pendingSend records where a message that hasn't been echoed back yet was sent, so the chat
@@ -373,7 +510,7 @@ func (gc *GMClient) resyncChatsWithPendingSends(ctx context.Context) {
 		return
 	}
 	cli := gc.Client
-	if cli == nil {
+	if cli == nil || gc.isSwitchedToGoogleLogin() {
 		return
 	}
 	log := gc.UserLogin.Log.With().Str("action", "resync chats with pending sends").Logger()
@@ -441,11 +578,18 @@ func (gc *GMClient) recoverReceiveStall(ctx context.Context) {
 		if cli == nil || !gc.ready || !gc.PhoneResponding || gc.browserInactiveType != "" {
 			return
 		}
-		if !gc.noDataReceivedRecently {
+		gc.missedEventsLock.Lock()
+		switched := gc.SwitchedToGoogleLogin
+		noData := gc.noDataReceivedRecently
+		anchor := gc.lastDataReceived
+		gc.missedEventsLock.Unlock()
+		if switched {
+			return
+		}
+		if !noData {
 			log.Debug().Msg("Data started flowing again, no stall recovery needed")
 			return
 		}
-		anchor := gc.lastDataReceived
 		if anchor.IsZero() {
 			return
 		}
