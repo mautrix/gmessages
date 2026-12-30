@@ -75,8 +75,7 @@ type GMClient struct {
 	sessionID                string
 	batteryLowAlertSent      time.Time
 	didHackySetActive        bool
-	noDataReceivedRecently   bool
-	lastDataReceived         time.Time
+	missedEvents             missedEventsState
 	syncingConversations     atomic.Bool
 	syncingMobileDatabase    atomic.Bool
 	pushThrottled            atomic.Bool
@@ -184,6 +183,7 @@ func (gc *GMConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 
 func (gc *GMClient) Connect(ctx context.Context) {
 	gc.resetPushStream()
+	gc.resetMissedEventsState(false)
 	gc.pushThrottled.Store(false)
 	gc.pushThrottleStarted = time.Time{}
 	gc.pushThrottleAnchor = time.Time{}
@@ -289,10 +289,10 @@ func (gc *GMClient) Disconnect() {
 	gc.longPollingError = errors.New("not connected")
 	gc.PhoneResponding = true
 	gc.batteryLow = false
-	gc.SwitchedToGoogleLogin = false
 	gc.ready = false
 	gc.browserInactiveType = ""
 	gc.pushThrottled.Store(false)
+	gc.resetMissedEventsState(true)
 	if cancel := gc.stopChatListSync.Swap(nil); cancel != nil {
 		(*cancel)()
 	}

@@ -387,7 +387,9 @@ func (gl *GoogleLoginProcess) doOverrideLogin(ctx context.Context, cookies map[s
 			Msg("Reauthenticated with wrong account")
 	} else {
 		cli.Disconnect()
+		cli.resetMissedEventsState(false)
 		if err = cli.Client.Connect(bgCtx); err != nil {
+			cli.resetMissedEventsState(true)
 			zerolog.Ctx(ctx).Err(err).Msg("Failed to reconnect existing client after Google relogin")
 		} else {
 			err = gl.Override.Save(ctx)

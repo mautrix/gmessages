@@ -96,6 +96,7 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 		gc.UserLogin.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
 	case *events.PhoneRespondingAgain:
 		gc.PhoneResponding = true
+		gc.clearMissedEventsBackoffAndQueuePending(ctx)
 		gc.UserLogin.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
 	case *events.HackySetActiveMayFail:
 		go gc.hackyResetActive()
@@ -155,25 +156,18 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 		go gc.saveCookies(ctx)
 	case *gmproto.Conversation:
 		gc.chatInfoCache.Set(evt.ConversationID, evt)
-		if gc.noDataReceivedRecently {
-			gc.resetPushStream()
-			gc.resyncAfterDataResume(ctx, gc.lastDataReceived)
-		}
-		gc.noDataReceivedRecently = false
-		gc.lastDataReceived = time.Now()
+		gc.handleDataResume(ctx, time.Now())
 		gc.syncConversation(ctx, evt, "event")
 	//case *gmproto.Message:
 	case *libgm.WrappedMessage:
-		if gc.pushThrottled.Load() && time.Since(gc.pushThrottleStarted) > pushThrottleDrainGrace {
-			gc.endPushThrottle(ctx, gc.lastDataReceived)
-		} else if gc.noDataReceivedRecently {
-			gc.resetPushStream()
-			gc.resyncAfterDataResume(ctx, gc.lastDataReceived)
+		dataTS := time.Now()
+		if evt.GetTimestamp() > dataTS.UnixMicro() {
+			dataTS = time.UnixMicro(evt.GetTimestamp())
 		}
-		gc.noDataReceivedRecently = false
-		gc.lastDataReceived = time.Now()
-		if evt.GetTimestamp() > gc.lastDataReceived.UnixMicro() {
-			gc.lastDataReceived = time.UnixMicro(evt.GetTimestamp())
+		if gc.pushThrottled.Load() && time.Since(gc.pushThrottleStarted) > pushThrottleDrainGrace {
+			gc.endPushThrottle(ctx, dataTS)
+		} else {
+			gc.handleDataResume(ctx, dataTS)
 		}
 		log.Debug().
 			Str("conversation_id", evt.GetConversationID()).
@@ -258,16 +252,15 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 	case *gmproto.Settings:
 		// Don't reset last data received until a BROWSER_ACTIVE event if there hasn't been data recently,
 		// otherwise the resync won't have the right timestamp.
-		if !gc.noDataReceivedRecently {
-			gc.lastDataReceived = time.Now()
-		}
+		gc.recordLastDataReceived(true)
 		gc.handleSettings(ctx, evt)
 	case *events.AccountChange:
 		gc.handleAccountChange(ctx, evt)
 	case *events.NoDataReceived:
 		gc.resetPushStream()
-		gc.noDataReceivedRecently = true
-		go gc.recoverReceiveStall(ctx)
+		if gc.markNoDataReceived() {
+			go gc.recoverReceiveStall(ctx)
+		}
 	case *events.PairSuccessful:
 		log.Warn().Any("data", evt).Msg("Unexpected pair successful event")
 	default:
@@ -352,9 +345,9 @@ func (gc *GMClient) handleAccountChange(ctx context.Context, v *events.AccountCh
 		Bool("enabled", v.GetEnabled()).
 		Bool("fake", v.IsFake).
 		Msg("Got account change event")
-	gc.SwitchedToGoogleLogin = v.GetEnabled() || v.IsFake
+	switched := v.GetEnabled() || v.IsFake
 	if !v.IsFake {
-		if gc.SwitchedToGoogleLogin {
+		if switched {
 			//go gc.sendMarkdownBridgeAlert(ctx, true, "Switched to Google account pairing, please switch back or relogin with `login-google`.")
 		} else {
 			//go gc.sendMarkdownBridgeAlert(ctx, false, "Switched back to QR pairing, bridge should be reconnected")
@@ -362,6 +355,7 @@ func (gc *GMClient) handleAccountChange(ctx context.Context, v *events.AccountCh
 			gc.ready = true
 		}
 	}
+	gc.setSwitchedToGoogleLogin(ctx, switched)
 	gc.sendConnectedIfChanged()
 }
 
@@ -371,10 +365,10 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 	becameInactive := false
 	// Don't reset last data received until a BROWSER_ACTIVE event if there hasn't been data recently,
 	// otherwise the resync won't have the right timestamp.
-	prevLastDataReceived := gc.lastDataReceived
-	if !gc.noDataReceivedRecently && v.GetAlertType() != gmproto.AlertType_PUSH_THROTTLE_STARTED && v.GetAlertType() != gmproto.AlertType_PUSH_THROTTLE_ENDED {
-		gc.lastDataReceived = time.Now()
-	}
+	prevLastDataReceived := gc.recordLastDataReceived(
+		v.GetAlertType() != gmproto.AlertType_PUSH_THROTTLE_STARTED &&
+			v.GetAlertType() != gmproto.AlertType_PUSH_THROTTLE_ENDED,
+	)
 	switch v.GetAlertType() {
 	case gmproto.AlertType_BROWSER_INACTIVE:
 		gc.resetPushStream()
@@ -390,49 +384,13 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 		wasInactive := gc.browserInactiveType != "" || !gc.ready
 		gc.browserInactiveType = ""
 		gc.ready = true
-		newSessionID := gc.Client.CurrentSessionID()
-		sessionIDChanged := gc.sessionID != newSessionID
-		if sessionIDChanged || wasInactive || gc.noDataReceivedRecently {
-			log.Debug().
-				Str("old_session_id", gc.sessionID).
-				Str("new_session_id", newSessionID).
-				Bool("was_inactive", wasInactive).
-				Bool("had_no_data_received", gc.noDataReceivedRecently).
-				Time("last_data_received", gc.lastDataReceived).
-				Msg("Session ID changed for browser active event, resyncing")
-			gc.sessionID = newSessionID
-			lastDataReceived, minimalSync := gc.lastDataReceived, !sessionIDChanged && !wasInactive
-			gc.runInMessageOrder(func() {
-				gc.syncMissedEvents(ctx, lastDataReceived, minimalSync)
-			})
-			//go gc.sendMarkdownBridgeAlert(ctx, false, "Connected to Google Messages")
-		} else {
-			log.Debug().
-				Str("session_id", gc.sessionID).
-				Bool("was_inactive", wasInactive).
-				Bool("had_no_data_received", gc.noDataReceivedRecently).
-				Time("last_data_received", gc.lastDataReceived).
-				Msg("Session ID didn't change for browser active event, not resyncing")
-			if !gc.syncingConversations.Load() && time.Since(time.UnixMilli(gc.lastConversationList.Load())) > browserActiveReadSyncInterval {
-				log.Debug().Msg("Syncing read state from conversation list")
-				lastDataReceived := gc.lastDataReceived
-				gc.runInMessageOrder(func() {
-					gc.SyncConversations(ctx, lastDataReceived, true)
-				})
-			}
-		}
-		gc.noDataReceivedRecently = false
-		gc.lastDataReceived = time.Now()
+		gc.handleBrowserActiveSync(ctx, log, prevLastDataReceived, gc.Client.CurrentSessionID(), wasInactive)
 	case gmproto.AlertType_MOBILE_DATABASE_SYNC_STARTED:
 		log.Debug().Msg("Mobile database sync started")
 		gc.syncingMobileDatabase.Store(true)
 	case gmproto.AlertType_MOBILE_DATABASE_SYNC_COMPLETE:
 		gc.syncingMobileDatabase.Store(false)
-		log.Debug().Msg("Making minimal sync due to mobile database sync complete event")
-		lastDataReceived := gc.lastDataReceived
-		gc.runInMessageOrder(func() {
-			gc.SyncConversations(ctx, lastDataReceived, true)
-		})
+		gc.handleMobileDatabaseSyncComplete(ctx, log)
 	case gmproto.AlertType_BROWSER_INACTIVE_FROM_TIMEOUT:
 		gc.resetPushStream()
 		gc.browserInactiveType = GMBrowserInactiveTimeout
@@ -471,7 +429,7 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 		if !gc.pushThrottled.Load() && !gc.lastPushThrottleEnd.IsZero() && time.Since(gc.lastPushThrottleEnd) < pushThrottleDrainGrace {
 			return
 		}
-		gc.endPushThrottle(ctx, prevLastDataReceived)
+		gc.endPushThrottle(ctx, time.Time{})
 		return
 	default:
 		return
@@ -703,8 +661,7 @@ func (gc *GMClient) hackyResetActive() {
 		return
 	}
 	gc.didHackySetActive = true
-	gc.noDataReceivedRecently = false
-	gc.lastDataReceived = time.Time{}
+	gc.clearReceiveStallAnchor()
 	time.Sleep(7 * time.Second)
 	if !gc.ready && gc.PhoneResponding && gc.Client != nil {
 		gc.UserLogin.Log.Warn().Msg("Client is still not ready, trying to re-set active session")
