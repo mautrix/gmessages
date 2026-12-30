@@ -61,6 +61,7 @@ func (gc *GMClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.Matri
 	if gc.Client == nil {
 		return nil, bridgev2.ErrNotLoggedIn
 	}
+	gc.lastUserActivity.Store(time.Now().UnixMilli())
 	txnID := networkid.TransactionID(util.GenerateTmpID())
 	if msg.InputTransactionID != "" {
 		txnID = networkid.TransactionID(msg.InputTransactionID)
@@ -359,6 +360,7 @@ func (gc *GMClient) HandleMatrixReadReceipt(ctx context.Context, msg *bridgev2.M
 	if gc.Client == nil {
 		return bridgev2.ErrNotLoggedIn
 	}
+	gc.lastUserActivity.Store(time.Now().UnixMilli())
 	targetMessage := msg.ExactMessage
 	if targetMessage == nil {
 		var err error
@@ -382,6 +384,7 @@ func (gc *GMClient) HandleMatrixReadReceipt(ctx context.Context, msg *bridgev2.M
 }
 
 func (gc *GMClient) HandleMatrixTyping(ctx context.Context, msg *bridgev2.MatrixTyping) error {
+	gc.lastUserActivity.Store(time.Now().UnixMilli())
 	if msg.Portal.Metadata.(*PortalMetadata).Type != gmproto.ConversationType_RCS ||
 		(msg.IsTyping && gc.Meta.Settings.SettingsReceived && !gc.Meta.Settings.TypingNotifications) {
 		return nil

@@ -137,6 +137,9 @@ func (gc *GMClient) FetchMessages(ctx context.Context, params bridgev2.FetchMess
 				Str("anchor_message_id", anchorMsgID).
 				Msg("Ignoring message older than anchor message")
 			continue
+		} else if params.Forward && gc.isSendInProgress(msg) {
+			log.Debug().Stringer("message_status", msg.GetMessageStatus().GetStatus()).Msg("Ignoring message that is still being sent")
+			continue
 		} else if latestMessageID != "" && latestMessageID == msg.MessageID && i == len(resp.Messages)-1 {
 			log.Debug().Msg("Ignoring latest message in backfill, it will be bridged as a live event")
 			continue

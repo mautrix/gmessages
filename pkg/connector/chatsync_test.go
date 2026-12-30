@@ -97,7 +97,7 @@ func (f *fakeConversationList) list(_ context.Context, req *gmproto.ListConversa
 
 func collectPages(ctx context.Context, list listConversationsFunc, folder gmproto.ListConversationsRequest_Folder, limit int) ([]*gmproto.Conversation, error) {
 	var convs []*gmproto.Conversation
-	for page, err := range listConversationPages(ctx, list, folder, limit, 0) {
+	for page, err := range listConversationPages(ctx, list, folder, limit, chatListPageSize, 0) {
 		if err != nil {
 			return convs, err
 		}
