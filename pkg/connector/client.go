@@ -92,8 +92,9 @@ type GMClient struct {
 	phoneHasNoSIM                 atomic.Bool
 	stallRecoveryRunning          atomic.Bool
 	phoneCheckRunning             atomic.Bool
-	lastConversationList          atomic.Int64
-	conversationListSuccessGen    atomic.Uint64
+	lastConversationList           atomic.Int64
+	conversationListSuccessGen     atomic.Uint64
+	fullConversationListSuccessGen atomic.Uint64
 	pushStreamGen                 atomic.Uint64
 	pushStreamStart               atomic.Int64
 	avatarFetchTimedOutAt         atomic.Int64
