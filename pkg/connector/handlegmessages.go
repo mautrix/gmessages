@@ -960,8 +960,12 @@ func (m *MessageEvent) GetPortalKey() networkid.PortalKey {
 func (m *MessageEvent) ShouldCreatePortal() bool {
 	if conv, ok := m.g.chatInfoCache.Get(m.ConversationID); ok {
 		switch conv.GetStatus() {
-		case gmproto.ConversationStatus_SPAM_FOLDER, gmproto.ConversationStatus_DELETED, gmproto.ConversationStatus_TRASH_FOLDER:
+		case gmproto.ConversationStatus_SPAM_FOLDER, gmproto.ConversationStatus_DELETED:
 			return false
+		case gmproto.ConversationStatus_TRASH_FOLDER:
+			if !isStaleTrashConversation(conv) {
+				return false
+			}
 		}
 	}
 	switch m.GetMessageStatus().GetStatus() {
@@ -1148,7 +1152,9 @@ func (gc *GMClient) getChatInfoWithFetch(ctx context.Context, conversationID str
 		return nil
 	}
 	gc.chatInfoFetchFailed.Delete(conversationID)
-	if !isStaleTrashConversation(conv) {
+	if isStaleTrashConversation(conv) {
+		gc.chatInfoCache.GetOrSet(conversationID, conv)
+	} else {
 		gc.chatInfoCache.Set(conversationID, conv)
 		go gc.syncConversation(context.WithoutCancel(ctx), conv, "fetch")
 	}
