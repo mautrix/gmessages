@@ -40,6 +40,8 @@ import (
 
 type conversationMeta struct {
 	markedSpamAt          time.Time
+	latestActiveTS        int64
+	latestActiveAt        time.Time
 	cancelPendingBackfill atomic.Pointer[context.CancelFunc]
 	resyncGen             atomic.Uint64
 	newestGen             atomic.Uint64

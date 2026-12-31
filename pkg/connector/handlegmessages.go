@@ -154,7 +154,9 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 	case *events.CookiesUpdated:
 		go gc.saveCookies(ctx)
 	case *gmproto.Conversation:
-		gc.chatInfoCache.Set(evt.ConversationID, evt)
+		if !gc.isStaleTrashUpdate(evt) {
+			gc.chatInfoCache.Set(evt.ConversationID, evt)
+		}
 		if gc.noDataReceivedRecently {
 			gc.resetPushStream()
 			gc.resyncAfterDataResume(ctx, gc.lastDataReceived)
@@ -186,10 +188,15 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 			Bool("is_old", evt.IsOld).
 			Msg("Received message")
 		if isCompletedMessageStatus(evt.GetMessageStatus().GetStatus()) {
+			if !evt.IsOld {
+				gc.recordConversationActivity(evt.GetConversationID(), evt.GetTimestamp())
+			}
 			err := gc.bumpDMLastMessageTime(ctx, evt.GetConversationID(), jsontime.UMicroInt(evt.GetTimestamp()))
 			if err != nil {
 				log.Err(err).Msg("Failed to bump DM last message time")
 			}
+		} else if evt.GetMessageStatus().GetStatus() == gmproto.MessageStatusType_MESSAGE_DELETED {
+			gc.clearConversationActivity(evt.GetConversationID(), evt.GetTimestamp())
 		}
 		if evt.GetMessageStatus().GetStatus() == gmproto.MessageStatusType_MESSAGE_DELETED &&
 			(gc.syncingMobileDatabase.Load() || gc.syncingConversations.Load()) {
@@ -954,8 +961,12 @@ func (m *MessageEvent) GetPortalKey() networkid.PortalKey {
 func (m *MessageEvent) ShouldCreatePortal() bool {
 	if conv, ok := m.g.chatInfoCache.Get(m.ConversationID); ok {
 		switch conv.GetStatus() {
-		case gmproto.ConversationStatus_SPAM_FOLDER, gmproto.ConversationStatus_DELETED, gmproto.ConversationStatus_TRASH_FOLDER:
+		case gmproto.ConversationStatus_SPAM_FOLDER, gmproto.ConversationStatus_DELETED:
 			return false
+		case gmproto.ConversationStatus_TRASH_FOLDER:
+			if conv.LastMessageTimestamp <= 0 || m.WrappedMessage.GetTimestamp() <= conv.LastMessageTimestamp {
+				return false
+			}
 		}
 	}
 	switch m.GetMessageStatus().GetStatus() {
@@ -1142,7 +1153,9 @@ func (gc *GMClient) getChatInfoWithFetch(ctx context.Context, conversationID str
 		return nil
 	}
 	gc.chatInfoFetchFailed.Delete(conversationID)
-	gc.chatInfoCache.Set(conversationID, conv)
+	if !gc.isStaleTrashUpdate(conv) {
+		gc.chatInfoCache.Set(conversationID, conv)
+	}
 	go gc.syncConversation(context.WithoutCancel(ctx), conv, "fetch")
 	return conv
 }

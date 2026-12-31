@@ -477,7 +477,49 @@ func markedUnreadTS(v *gmproto.Conversation) int64 {
 	return 0
 }
 
-func (gc *GMClient) syncConversationMeta(v *gmproto.Conversation) (meta *conversationMeta, suspiciousUnmarkedSpam bool) {
+const staleTrashWindow = 2 * time.Minute
+
+func (gc *GMClient) recordConversationActivity(convID string, ts int64) {
+	if convID == "" || ts <= 0 {
+		return
+	}
+	gc.conversationMetaLock.Lock()
+	defer gc.conversationMetaLock.Unlock()
+	meta, ok := gc.conversationMeta[convID]
+	if !ok {
+		meta = &conversationMeta{}
+		gc.conversationMeta[convID] = meta
+	}
+	if ts >= meta.latestActiveTS {
+		meta.latestActiveTS = ts
+		meta.latestActiveAt = time.Now()
+	}
+}
+
+func (gc *GMClient) clearConversationActivity(convID string, ts int64) {
+	if convID == "" {
+		return
+	}
+	gc.conversationMetaLock.Lock()
+	defer gc.conversationMetaLock.Unlock()
+	meta, ok := gc.conversationMeta[convID]
+	if ok && (ts <= 0 || ts >= meta.latestActiveTS) {
+		meta.latestActiveTS = 0
+		meta.latestActiveAt = time.Time{}
+	}
+}
+
+func (gc *GMClient) isStaleTrashUpdate(v *gmproto.Conversation) bool {
+	if v == nil || v.GetStatus() != gmproto.ConversationStatus_TRASH_FOLDER || v.LastMessageTimestamp <= 0 {
+		return false
+	}
+	gc.conversationMetaLock.Lock()
+	defer gc.conversationMetaLock.Unlock()
+	meta, ok := gc.conversationMeta[v.ConversationID]
+	return ok && meta.latestActiveTS > 0 && v.LastMessageTimestamp < meta.latestActiveTS && time.Since(meta.latestActiveAt) < staleTrashWindow
+}
+
+func (gc *GMClient) syncConversationMeta(v *gmproto.Conversation) (meta *conversationMeta, suspiciousUnmarkedSpam, staleTrash bool) {
 	gc.conversationMetaLock.Lock()
 	defer gc.conversationMetaLock.Unlock()
 	var ok bool
@@ -485,6 +527,14 @@ func (gc *GMClient) syncConversationMeta(v *gmproto.Conversation) (meta *convers
 	if !ok {
 		meta = &conversationMeta{}
 		gc.conversationMeta[v.ConversationID] = meta
+	}
+	if v.Status == gmproto.ConversationStatus_TRASH_FOLDER &&
+		v.LastMessageTimestamp > 0 &&
+		meta.latestActiveTS > 0 &&
+		v.LastMessageTimestamp < meta.latestActiveTS &&
+		time.Since(meta.latestActiveAt) < staleTrashWindow {
+		staleTrash = true
+		return
 	}
 	if v.LastMessageTimestamp != 0 {
 		meta.unread = v.Unread
@@ -497,6 +547,12 @@ func (gc *GMClient) syncConversationMeta(v *gmproto.Conversation) (meta *convers
 		}
 	}
 	switch v.Status {
+	case gmproto.ConversationStatus_ACTIVE, gmproto.ConversationStatus_ARCHIVED, gmproto.ConversationStatus_KEEP_ARCHIVED:
+		suspiciousUnmarkedSpam = time.Since(meta.markedSpamAt) < 1*time.Minute
+		if !suspiciousUnmarkedSpam && v.LastMessageTimestamp > 0 && v.LastMessageTimestamp >= meta.latestActiveTS {
+			meta.latestActiveTS = v.LastMessageTimestamp
+			meta.latestActiveAt = time.Now()
+		}
 	case gmproto.ConversationStatus_SPAM_FOLDER, gmproto.ConversationStatus_BLOCKED_FOLDER:
 		if meta.markedSpamAt.IsZero() {
 			meta.markedSpamAt = time.Now()
@@ -510,7 +566,7 @@ func (gc *GMClient) syncConversationMeta(v *gmproto.Conversation) (meta *convers
 }
 
 func (gc *GMClient) syncConversation(ctx context.Context, v *gmproto.Conversation, source string) {
-	meta, suspiciousUnmarkedSpam := gc.syncConversationMeta(v)
+	meta, suspiciousUnmarkedSpam, staleTrash := gc.syncConversationMeta(v)
 
 	log := zerolog.Ctx(ctx).With().
 		Str("action", "sync conversation").
@@ -524,6 +580,11 @@ func (gc *GMClient) syncConversation(ctx context.Context, v *gmproto.Conversatio
 	if suspiciousUnmarkedSpam {
 		log.Debug().Any("conversation_data", convCopy).
 			Msg("Dropping conversation update due to suspected race condition with spam flag")
+		return
+	}
+	if staleTrash {
+		log.Debug().Any("conversation_data", convCopy).
+			Msg("Dropping stale TRASH_FOLDER conversation update as newer conversation activity was already received")
 		return
 	}
 	log.Debug().Any("conversation_data", convCopy).Msg("Got conversation update")
@@ -650,7 +711,7 @@ func (gc *GMClient) syncReadState(ctx context.Context, convs []*gmproto.Conversa
 		if !wasUnread {
 			continue
 		}
-		meta, _ := gc.syncConversationMeta(conv)
+		meta, _, _ := gc.syncConversationMeta(conv)
 		gc.Main.br.QueueRemoteEvent(gc.UserLogin, gc.makeReadReceipt(conv, meta))
 		markedRead++
 	}
@@ -953,7 +1014,19 @@ var (
 	_ bridgev2.RemoteChatResyncBackfillBundle = (*GMChatResync)(nil)
 	_ bridgev2.RemoteChatDelete               = (*GMChatResync)(nil)
 	_ bridgev2.RemoteEventThatMayCreatePortal = (*GMChatResync)(nil)
+	_ bridgev2.RemotePreHandlerWithResult     = (*GMChatResync)(nil)
 )
+
+func (evt *GMChatResync) PreHandleWithResult(ctx context.Context, portal *bridgev2.Portal) *bridgev2.EventHandlingResult {
+	if evt.GetType() == bridgev2.RemoteEventChatDelete && evt.g.isStaleTrashUpdate(evt.Conv) {
+		zerolog.Ctx(ctx).Debug().
+			Int64("conv_last_message_ts", evt.Conv.LastMessageTimestamp).
+			Msg("Ignoring stale TRASH_FOLDER chat delete event as newer conversation activity was received")
+		res := bridgev2.EventHandlingResultIgnored
+		return &res
+	}
+	return nil
+}
 
 func (evt *GMChatResync) GetType() bridgev2.RemoteEventType {
 	switch evt.Conv.GetStatus() {
