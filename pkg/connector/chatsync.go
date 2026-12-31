@@ -202,7 +202,9 @@ func (gc *GMClient) SyncConversations(ctx context.Context, lastDataReceived time
 		return
 	}
 	for _, conv := range convs {
-		gc.chatInfoCache.GetOrSet(conv.ConversationID, conv)
+		if !isStaleTrashConversation(conv) {
+			gc.chatInfoCache.GetOrSet(conv.ConversationID, conv)
+		}
 		gc.syncConversation(ctx, conv, "sync")
 	}
 	if !gc.Meta.IsChatListSynced() {
@@ -248,7 +250,9 @@ func (gc *GMClient) syncChatList(ctx context.Context) {
 				return
 			}
 			for _, conv := range page {
-				gc.chatInfoCache.GetOrSet(conv.ConversationID, conv)
+				if !isStaleTrashConversation(conv) {
+					gc.chatInfoCache.GetOrSet(conv.ConversationID, conv)
+				}
 				gc.syncConversation(ctx, conv, "sync")
 			}
 			chatCount += len(page)
@@ -509,9 +513,11 @@ func (gc *GMClient) syncConversationMeta(v *gmproto.Conversation) (meta *convers
 	return
 }
 
-func (gc *GMClient) syncConversation(ctx context.Context, v *gmproto.Conversation, source string) {
-	meta, suspiciousUnmarkedSpam := gc.syncConversationMeta(v)
+func isStaleTrashConversation(v *gmproto.Conversation) bool {
+	return v != nil && v.GetStatus() == gmproto.ConversationStatus_TRASH_FOLDER && v.GetUnread()
+}
 
+func (gc *GMClient) syncConversation(ctx context.Context, v *gmproto.Conversation, source string) {
 	log := zerolog.Ctx(ctx).With().
 		Str("action", "sync conversation").
 		Str("conversation_id", v.ConversationID).
@@ -521,6 +527,12 @@ func (gc *GMClient) syncConversation(ctx context.Context, v *gmproto.Conversatio
 
 	convCopy := proto.Clone(v).(*gmproto.Conversation)
 	convCopy.LatestMessage = nil
+	if isStaleTrashConversation(v) {
+		log.Debug().Any("conversation_data", convCopy).
+			Msg("Dropping unread TRASH_FOLDER conversation update")
+		return
+	}
+	meta, suspiciousUnmarkedSpam := gc.syncConversationMeta(v)
 	if suspiciousUnmarkedSpam {
 		log.Debug().Any("conversation_data", convCopy).
 			Msg("Dropping conversation update due to suspected race condition with spam flag")

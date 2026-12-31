@@ -74,10 +74,17 @@ func (gc *GMClient) GetChatInfo(ctx context.Context, portal *bridgev2.Portal) (*
 	} else if conv == nil {
 		return nil, fmt.Errorf("conversation not found")
 	}
-	gc.chatInfoCache.Set(conversationID, conv)
+	staleTrash := isStaleTrashConversation(conv)
+	if !staleTrash {
+		gc.chatInfoCache.Set(conversationID, conv)
+	}
 	switch conv.GetStatus() {
-	case gmproto.ConversationStatus_SPAM_FOLDER, gmproto.ConversationStatus_DELETED, gmproto.ConversationStatus_TRASH_FOLDER:
+	case gmproto.ConversationStatus_SPAM_FOLDER, gmproto.ConversationStatus_DELETED:
 		return nil, fmt.Errorf("conversation is in a blocked status: %s", conv.GetStatus())
+	case gmproto.ConversationStatus_TRASH_FOLDER:
+		if !staleTrash {
+			return nil, fmt.Errorf("conversation is in a blocked status: %s", conv.GetStatus())
+		}
 	}
 	return gc.wrapChatInfo(ctx, conv)
 }

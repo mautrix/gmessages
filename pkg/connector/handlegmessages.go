@@ -154,7 +154,9 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 	case *events.CookiesUpdated:
 		go gc.saveCookies(ctx)
 	case *gmproto.Conversation:
-		gc.chatInfoCache.Set(evt.ConversationID, evt)
+		if !isStaleTrashConversation(evt) {
+			gc.chatInfoCache.Set(evt.ConversationID, evt)
+		}
 		if gc.noDataReceivedRecently {
 			gc.resetPushStream()
 			gc.resyncAfterDataResume(ctx, gc.lastDataReceived)
@@ -337,6 +339,10 @@ func (gc *GMClient) deduplicateDMBeforePortalCreation(ctx context.Context, msg *
 	}
 	switch conv.GetStatus() {
 	case gmproto.ConversationStatus_ACTIVE, gmproto.ConversationStatus_ARCHIVED, gmproto.ConversationStatus_KEEP_ARCHIVED:
+	case gmproto.ConversationStatus_TRASH_FOLDER:
+		if !isStaleTrashConversation(conv) {
+			return
+		}
 	default:
 		return
 	}
@@ -1142,8 +1148,10 @@ func (gc *GMClient) getChatInfoWithFetch(ctx context.Context, conversationID str
 		return nil
 	}
 	gc.chatInfoFetchFailed.Delete(conversationID)
-	gc.chatInfoCache.Set(conversationID, conv)
-	go gc.syncConversation(context.WithoutCancel(ctx), conv, "fetch")
+	if !isStaleTrashConversation(conv) {
+		gc.chatInfoCache.Set(conversationID, conv)
+		go gc.syncConversation(context.WithoutCancel(ctx), conv, "fetch")
+	}
 	return conv
 }
 
