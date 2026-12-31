@@ -154,7 +154,9 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 	case *events.CookiesUpdated:
 		go gc.saveCookies(ctx)
 	case *gmproto.Conversation:
-		gc.chatInfoCache.Set(evt.ConversationID, evt)
+		if !isStaleTrashConversation(evt) {
+			gc.chatInfoCache.Set(evt.ConversationID, evt)
+		}
 		if gc.noDataReceivedRecently {
 			gc.resetPushStream()
 			gc.resyncAfterDataResume(ctx, gc.lastDataReceived)
@@ -337,6 +339,10 @@ func (gc *GMClient) deduplicateDMBeforePortalCreation(ctx context.Context, msg *
 	}
 	switch conv.GetStatus() {
 	case gmproto.ConversationStatus_ACTIVE, gmproto.ConversationStatus_ARCHIVED, gmproto.ConversationStatus_KEEP_ARCHIVED:
+	case gmproto.ConversationStatus_TRASH_FOLDER:
+		if !isStaleTrashConversation(conv) {
+			return
+		}
 	default:
 		return
 	}
@@ -954,8 +960,12 @@ func (m *MessageEvent) GetPortalKey() networkid.PortalKey {
 func (m *MessageEvent) ShouldCreatePortal() bool {
 	if conv, ok := m.g.chatInfoCache.Get(m.ConversationID); ok {
 		switch conv.GetStatus() {
-		case gmproto.ConversationStatus_SPAM_FOLDER, gmproto.ConversationStatus_DELETED, gmproto.ConversationStatus_TRASH_FOLDER:
+		case gmproto.ConversationStatus_SPAM_FOLDER, gmproto.ConversationStatus_DELETED:
 			return false
+		case gmproto.ConversationStatus_TRASH_FOLDER:
+			if !isStaleTrashConversation(conv) {
+				return false
+			}
 		}
 	}
 	switch m.GetMessageStatus().GetStatus() {
@@ -1142,8 +1152,12 @@ func (gc *GMClient) getChatInfoWithFetch(ctx context.Context, conversationID str
 		return nil
 	}
 	gc.chatInfoFetchFailed.Delete(conversationID)
-	gc.chatInfoCache.Set(conversationID, conv)
-	go gc.syncConversation(context.WithoutCancel(ctx), conv, "fetch")
+	if isStaleTrashConversation(conv) {
+		gc.chatInfoCache.GetOrSet(conversationID, conv)
+	} else {
+		gc.chatInfoCache.Set(conversationID, conv)
+		go gc.syncConversation(context.WithoutCancel(ctx), conv, "fetch")
+	}
 	return conv
 }
 
