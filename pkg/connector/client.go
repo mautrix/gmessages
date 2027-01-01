@@ -62,6 +62,7 @@ type GMClient struct {
 	fullMediaSem               chan struct{}
 	fullMediaLock              sync.Mutex
 	fullMediaStates            map[fullMediaRequestKey]fullMediaRequestState
+	fullMediaDeferred          map[fullMediaRequestKey]fullMediaRequest
 	fullMediaCtx               context.Context
 	fullMediaCancel            context.CancelFunc
 	fullMediaDisconnected      bool
@@ -152,6 +153,7 @@ func (gc *GMConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 		longPollingError:    errors.New("not connected"),
 		fullMediaSem:        make(chan struct{}, maxConcurrentFullMediaRequests),
 		fullMediaStates:     make(map[fullMediaRequestKey]fullMediaRequestState),
+		fullMediaDeferred:   make(map[fullMediaRequestKey]fullMediaRequest),
 		pendingMediaReqs:    exsync.NewSet[fullMediaRequestKey](),
 		conversationMeta:    make(map[string]*conversationMeta),
 		chatInfoCache:       exsync.NewMap[string, *gmproto.Conversation](),
@@ -255,7 +257,9 @@ func (gc *GMClient) Connect(ctx context.Context) {
 		return
 	}
 	err = gc.Client.Connect(ctx)
-	if err != nil && !gc.invalidateSessionIfCredentialError(ctx, err) {
+	if err == nil {
+		gc.replayDeferredFullMediaRequests()
+	} else if !gc.invalidateSessionIfCredentialError(ctx, err) {
 		gc.UserLogin.BridgeState.Send(status.BridgeState{
 			StateEvent: status.StateUnknownError,
 			Error:      GMConnectionFailed,
@@ -352,6 +356,10 @@ func (gc *GMClient) LogoutRemote(ctx context.Context) {
 		}
 	}
 	gc.Disconnect()
+	gc.fullMediaLock.Lock()
+	clear(gc.fullMediaStates)
+	clear(gc.fullMediaDeferred)
+	gc.fullMediaLock.Unlock()
 	gc.cookieLock.Lock()
 	gc.Meta.Session = nil
 	gc.cookieLock.Unlock()
