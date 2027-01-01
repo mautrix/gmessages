@@ -30,6 +30,7 @@ import (
 	"go.mau.fi/util/exmaps"
 	"go.mau.fi/util/jsontime"
 	"go.mau.fi/util/ptr"
+	"go.mau.fi/util/shape"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/bridgev2/networkid"
@@ -163,7 +164,14 @@ func (gc *GMClient) wrapChatInfo(ctx context.Context, conv *gmproto.Conversation
 		} else if !pcp.IsVisible {
 			log.Debug().Any("participant", pcp).Msg("Ignoring fake participant")
 		} else if pcp.ID.Number == "" {
-			log.Warn().Any("participant", pcp).Msg("No number found in non-self participant entry")
+			logEvt := log.Warn().Any("participant", pcp)
+			if unknown := shape.ProtoUnknownFields(pcp); len(unknown) > 0 {
+				logEvt.Ints32("unknown_fields", unknown)
+			}
+			if unknown := shape.ProtoUnknownFields(pcp.GetID()); len(unknown) > 0 {
+				logEvt.Ints32("id_unknown_fields", unknown)
+			}
+			logEvt.Msg("No number found in non-self participant entry")
 		} else {
 			userID := gc.MakeUserID(pcp.ID.ParticipantID)
 			ghost, err := gc.Main.br.GetGhostByID(ctx, userID)

@@ -26,6 +26,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/ptr"
+	"go.mau.fi/util/shape"
 	"google.golang.org/protobuf/proto"
 	"maunium.net/go/mautrix"
 
@@ -122,12 +123,24 @@ func (gc *GMClient) ResolveIdentifier(ctx context.Context, identifier string, cr
 	if err != nil {
 		return nil, wrapRespError(err)
 	}
+	if resp.GetConversation().GetConversationID() == "" {
+		logEvt := log.Warn().
+			Stringer("response_status", resp.GetStatus()).
+			Ints32("set_fields", shape.ProtoFields(resp))
+		if resp.Conversation != nil {
+			logEvt.
+				Ints32("conv_set_fields", shape.ProtoFields(resp.Conversation)).
+				Ints32("conv_unknown_fields", shape.ProtoUnknownFields(resp.Conversation))
+		}
+		if unknown := resp.ProtoReflect().GetUnknown(); len(unknown) > 0 {
+			logEvt.Str("unknown_shape", shape.Protowire(unknown))
+		}
+		logEvt.Msg("No conversation ID in start chat response")
+		return nil, fmt.Errorf("%w: no conversation ID in response (status: %s)", ErrNoConversationInResponse, resp.GetStatus())
+	}
 	convCopy := proto.Clone(resp.Conversation).(*gmproto.Conversation)
 	convCopy.LatestMessage = nil
 	log.Debug().Any("conversation_data", convCopy).Msg("Got conversation data for DM")
-	if resp.GetConversation().GetConversationID() == "" {
-		return nil, fmt.Errorf("%w: no conversation ID in response (status: %s)", ErrNoConversationInResponse, resp.GetStatus())
-	}
 	portalKey := gc.portalKeyForConv(resp.Conversation)
 	portalInfo, err := gc.wrapChatInfo(ctx, resp.Conversation)
 	if err != nil {
@@ -226,14 +239,31 @@ func (gc *GMClient) CreateGroup(ctx context.Context, params *bridgev2.GroupCreat
 		return nil, wrapRespError(err)
 	}
 	if resp.Conversation == nil {
-		rawProto, _ := proto.Marshal(resp)
-		log.Warn().Str("raw_response", base64.StdEncoding.EncodeToString(rawProto)).Msg("No conversation data in create group response?")
+		logEvt := log.Warn().
+			Stringer("response_status", resp.GetStatus()).
+			Ints32("set_fields", shape.ProtoFields(resp))
+		if unknown := resp.ProtoReflect().GetUnknown(); len(unknown) > 0 {
+			logEvt.Str("unknown_shape", shape.Protowire(unknown))
+		}
+		logEvt.Msg("No conversation data in create group response?")
+		if traceEvt := log.Trace(); traceEvt.Enabled() {
+			rawProto, _ := proto.Marshal(resp)
+			traceEvt.Str("raw_response", base64.StdEncoding.EncodeToString(rawProto)).
+				Msg("Create group response without conversation data")
+		}
 		return nil, fmt.Errorf("%w: no conversation data in response (status: %s)", ErrNoConversationInResponse, resp.GetStatus())
 	}
 	convCopy := proto.Clone(resp.Conversation).(*gmproto.Conversation)
 	convCopy.LatestMessage = nil
 	log.Debug().Any("conversation_data", convCopy).Msg("Got conversation data for new group")
 	if resp.GetConversation().GetConversationID() == "" {
+		log.Warn().
+			Stringer("response_status", resp.GetStatus()).
+			Ints32("set_fields", shape.ProtoFields(resp)).
+			Ints32("unknown_fields", shape.ProtoUnknownFields(resp)).
+			Ints32("conv_set_fields", shape.ProtoFields(resp.GetConversation())).
+			Ints32("conv_unknown_fields", shape.ProtoUnknownFields(resp.GetConversation())).
+			Msg("No conversation ID in create group response")
 		return nil, fmt.Errorf("%w: no conversation ID in response (status: %s)", ErrNoConversationInResponse, resp.GetStatus())
 	}
 	portalKey := gc.portalKeyForConv(resp.Conversation)

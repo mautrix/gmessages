@@ -27,6 +27,7 @@ import (
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/ffmpeg"
 	"go.mau.fi/util/ptr"
+	"go.mau.fi/util/shape"
 	"go.mau.fi/util/variationselector"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/database"
@@ -100,10 +101,14 @@ func (gc *GMClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.Matri
 		}
 		return nil, wrapSendError(err)
 	} else if resp.Status != gmproto.SendMessageResponse_SUCCESS {
-		zerolog.Ctx(ctx).Warn().
-			Str("response_status", resp.GetStatus().String()).
+		logEvt := zerolog.Ctx(ctx).Warn().
+			Stringer("response_status", resp.GetStatus()).
 			Str("google_account_switch", resp.GetGoogleAccountSwitch().GetAccount()).
-			Msg("Phone rejected message send")
+			Ints32("set_fields", shape.ProtoFields(resp))
+		if unknown := resp.ProtoReflect().GetUnknown(); len(unknown) > 0 {
+			logEvt.Str("unknown_shape", shape.Protowire(unknown))
+		}
+		logEvt.Msg("Phone rejected message send")
 		msg.RemovePending(txnID)
 		rse := (*responseStatusError)(resp)
 		msgStatus := bridgev2.WrapErrorInStatus(rse).
@@ -718,7 +723,11 @@ func (gc *GMClient) removeRCSGroupParticipant(ctx context.Context, convID string
 	if err != nil {
 		return wrapSendError(err)
 	} else if resp.GetResult() != gmproto.RemoveParticipantFromRCSGroupResponse_SUCCESS {
-		zerolog.Ctx(ctx).Debug().Stringer("result", resp.GetResult()).Msg("Phone didn't remove group participant")
+		zerolog.Ctx(ctx).Debug().
+			Stringer("result", resp.GetResult()).
+			Ints32("set_fields", shape.ProtoFields(resp)).
+			Ints32("unknown_fields", shape.ProtoUnknownFields(resp)).
+			Msg("Phone didn't remove group participant")
 		return ErrNonSuccessResponse
 	}
 	return nil
@@ -747,7 +756,11 @@ func (gc *GMClient) addRCSGroupParticipant(ctx context.Context, portal *bridgev2
 	if err != nil {
 		return wrapSendError(err)
 	} else if resp.GetStatus() != gmproto.AddParticipantToRCSGroupResponse_SUCCESS {
-		zerolog.Ctx(ctx).Debug().Stringer("status", resp.GetStatus()).Msg("Phone didn't add group participant")
+		zerolog.Ctx(ctx).Debug().
+			Stringer("status", resp.GetStatus()).
+			Ints32("set_fields", shape.ProtoFields(resp)).
+			Ints32("unknown_fields", shape.ProtoUnknownFields(resp)).
+			Msg("Phone didn't add group participant")
 		return ErrNonSuccessResponse
 	}
 	return nil

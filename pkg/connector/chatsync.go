@@ -28,6 +28,7 @@ import (
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/exerrors"
 	"go.mau.fi/util/jsontime"
+	"go.mau.fi/util/shape"
 	"google.golang.org/protobuf/proto"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/database"
@@ -527,6 +528,17 @@ func (gc *GMClient) syncConversation(ctx context.Context, v *gmproto.Conversatio
 		return
 	}
 	log.Debug().Any("conversation_data", convCopy).Msg("Got conversation update")
+	_, knownStatus := gmproto.ConversationStatus_name[int32(v.Status)]
+	_, knownType := gmproto.ConversationType_name[int32(v.Type)]
+	_, knownSendMode := gmproto.ConversationSendMode_name[int32(v.SendMode)]
+	if !knownStatus || !knownType || !knownSendMode {
+		log.Warn().
+			Stringer("conversation_type", v.Type).
+			Stringer("send_mode", v.SendMode).
+			Ints32("set_fields", shape.ProtoFields(v)).
+			Ints32("unknown_fields", shape.ProtoUnknownFields(v)).
+			Msg("Got conversation with unrecognized enum value")
+	}
 	switch v.Status {
 	case gmproto.ConversationStatus_ACTIVE, gmproto.ConversationStatus_ARCHIVED, gmproto.ConversationStatus_KEEP_ARCHIVED:
 		err := gc.deduplicateDM(ctx, v, jsontime.UMicroInt(v.LastMessageTimestamp))

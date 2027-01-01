@@ -39,6 +39,7 @@ import (
 	"go.mau.fi/util/ffmpeg"
 	"go.mau.fi/util/jsontime"
 	"go.mau.fi/util/ptr"
+	"go.mau.fi/util/shape"
 	"golang.org/x/exp/maps"
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/bridgev2"
@@ -185,6 +186,16 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 			Str("tmp_id", evt.GetTmpID()).
 			Bool("is_old", evt.IsOld).
 			Msg("Received message")
+		if msgStatus := evt.GetMessageStatus().GetStatus(); gmproto.MessageStatusType_name[int32(msgStatus)] == "" {
+			log.Warn().
+				Str("conversation_id", evt.GetConversationID()).
+				Str("message_id", evt.GetMessageID()).
+				Stringer("message_status", msgStatus).
+				Int64("message_type", evt.GetType()).
+				Ints32("status_set_fields", shape.ProtoFields(evt.GetMessageStatus())).
+				Ints32("status_unknown_fields", shape.ProtoUnknownFields(evt.GetMessageStatus())).
+				Msg("Received message with unrecognized status")
+		}
 		if isCompletedMessageStatus(evt.GetMessageStatus().GetStatus()) {
 			err := gc.bumpDMLastMessageTime(ctx, evt.GetConversationID(), jsontime.UMicroInt(evt.GetTimestamp()))
 			if err != nil {
@@ -474,6 +485,13 @@ func (gc *GMClient) handleUserAlert(ctx context.Context, v *gmproto.UserAlertEve
 		gc.endPushThrottle(ctx, prevLastDataReceived)
 		return
 	default:
+		if _, known := gmproto.AlertType_name[int32(v.GetAlertType())]; !known {
+			log.Warn().
+				Stringer("alert_type", v.GetAlertType()).
+				Ints32("set_fields", shape.ProtoFields(v)).
+				Ints32("unknown_fields", shape.ProtoUnknownFields(v)).
+				Msg("Got unrecognized user alert event")
+		}
 		return
 	}
 	if becameInactive {
@@ -787,6 +805,12 @@ func (r *ReactionSyncEvent) GetReactions() *bridgev2.ReactionSyncData {
 		default:
 			emoji = reaction.GetData().GetType().Unicode()
 			if emoji == "" {
+				r.g.UserLogin.Log.Warn().
+					Str("message_id", r.MessageID).
+					Stringer("emoji_type", reaction.GetData().GetType()).
+					Ints32("set_fields", shape.ProtoFields(reaction.GetData())).
+					Ints32("unknown_fields", shape.ProtoUnknownFields(reaction.GetData())).
+					Msg("Ignoring reaction with unknown emoji type")
 				continue
 			}
 		}
@@ -1524,18 +1548,19 @@ func (m *MessageEvent) HandleExisting(ctx context.Context, portal *bridgev2.Port
 			for _, part := range m.MessageInfo {
 				media, ok := part.GetData().(*gmproto.MessageInfo_MediaContent)
 				if ok {
-					debugData.Dict(
-						part.GetActionMessageID(),
-						zerolog.Dict().
-							Str("media_id", media.MediaContent.GetMediaID()).
-							Str("thumbnail_media_id", media.MediaContent.GetThumbnailMediaID()).
-							Int64("size", media.MediaContent.GetSize()).
-							Int64("width", media.MediaContent.GetDimensions().GetWidth()).
-							Int64("height", media.MediaContent.GetDimensions().GetHeight()).
-							Bool("has_key", len(media.MediaContent.GetDecryptionKey()) > 0).
-							Bool("has_thumbnail_key", len(media.MediaContent.GetThumbnailDecryptionKey()) > 0).
-							Bool("has_unknown_fields", len(media.MediaContent.ProtoReflect().GetUnknown()) > 0),
-					)
+					mediaDict := zerolog.Dict().
+						Str("media_id", media.MediaContent.GetMediaID()).
+						Str("thumbnail_media_id", media.MediaContent.GetThumbnailMediaID()).
+						Int64("size", media.MediaContent.GetSize()).
+						Int64("width", media.MediaContent.GetDimensions().GetWidth()).
+						Int64("height", media.MediaContent.GetDimensions().GetHeight()).
+						Bool("has_key", len(media.MediaContent.GetDecryptionKey()) > 0).
+						Bool("has_thumbnail_key", len(media.MediaContent.GetThumbnailDecryptionKey()) > 0).
+						Bool("has_unknown_fields", len(media.MediaContent.ProtoReflect().GetUnknown()) > 0)
+					if unknownFields := shape.ProtoUnknownFields(media.MediaContent); len(unknownFields) > 0 {
+						mediaDict.Ints32("unknown_fields", unknownFields)
+					}
+					debugData.Dict(part.GetActionMessageID(), mediaDict)
 				} else {
 					debugData.Str(part.GetActionMessageID(), "not media")
 				}
@@ -1792,7 +1817,19 @@ func (gc *GMClient) ConvertGoogleMessage(ctx context.Context, portal *bridgev2.P
 	isFirstPart := textPart == nil
 	for _, part := range m.MessageInfo {
 		data, ok := part.GetData().(*gmproto.MessageInfo_MediaContent)
-		if !ok || isUnsupportedRBMMedia(data.MediaContent) {
+		if !ok {
+			if part.GetData() == nil {
+				if unknown := part.ProtoReflect().GetUnknown(); len(unknown) > 0 {
+					log.Warn().
+						Str("part_id", part.GetActionMessageID()).
+						Ints32("set_fields", shape.ProtoFields(part)).
+						Str("unknown_shape", shape.Protowire(unknown)).
+						Msg("Ignoring message part with unknown data type")
+				}
+			}
+			continue
+		}
+		if isUnsupportedRBMMedia(data.MediaContent) {
 			continue
 		}
 		var content event.MessageEventContent
@@ -1823,7 +1860,11 @@ func (gc *GMClient) ConvertGoogleMessage(ctx context.Context, portal *bridgev2.P
 			dbMeta.MediaFailed = isPermanentMediaError(err)
 			dbMeta.MediaPending = !dbMeta.MediaFailed
 			dbMeta.MediaID = mediaID
-			log.Err(err).Msg("Failed to copy attachment")
+			log.Err(err).
+				Stringer("media_format", data.MediaContent.GetFormat()).
+				Ints32("set_fields", shape.ProtoFields(data.MediaContent)).
+				Ints32("unknown_fields", shape.ProtoUnknownFields(data.MediaContent)).
+				Msg("Failed to copy attachment")
 			content = event.MessageEventContent{
 				MsgType: event.MsgNotice,
 				Body:    fmt.Sprintf("Failed to transfer attachment %s", data.MediaContent.GetMediaName()),
@@ -1887,6 +1928,14 @@ func (gc *GMClient) convertGoogleMedia(
 	mediaClass, _, _ := strings.Cut(content.Info.MimeType, "/")
 	var senderMime string
 	if mediaClass == "" {
+		if _, known := gmproto.MediaFormats_name[int32(msg.GetFormat())]; !known {
+			zerolog.Ctx(ctx).Warn().
+				Stringer("media_format", msg.GetFormat()).
+				Str("mime_type", msg.GetMimeType()).
+				Ints32("set_fields", shape.ProtoFields(msg)).
+				Ints32("unknown_fields", shape.ProtoUnknownFields(msg)).
+				Msg("Got media attachment with unrecognized format")
+		}
 		switch msg.GetFormat() {
 		case gmproto.MediaFormats_AUDIO_UNSPECIFIED:
 			mediaClass = "audio"

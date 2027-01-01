@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 
+	"go.mau.fi/util/shape"
 	"google.golang.org/protobuf/proto"
 
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/crypto"
@@ -102,7 +103,7 @@ func (c *Client) decryptInternalMessage(data *gmproto.IncomingRPCMessage) (*Inco
 		if msg.Message.EncryptedData != nil {
 			msg.DecryptedData, err = c.AuthData.RequestCrypto.Decrypt(msg.Message.EncryptedData)
 			if err != nil {
-				return nil, fmt.Errorf("failed to decrypt data event: %w", err)
+				return msg, fmt.Errorf("failed to decrypt data event: %w", err)
 			}
 			if msg.DecryptedMessage != nil {
 				err = proto.Unmarshal(msg.DecryptedData, msg.DecryptedMessage)
@@ -110,14 +111,14 @@ func (c *Client) decryptInternalMessage(data *gmproto.IncomingRPCMessage) (*Inco
 					c.Logger.Trace().
 						Str("data", base64.StdEncoding.EncodeToString(msg.DecryptedData)).
 						Msg("Errored decrypted data event content")
-					return nil, fmt.Errorf("failed to decode decrypted data event: %w", err)
+					return msg, fmt.Errorf("failed to decode decrypted data event: %w", err)
 				}
 				fillMissingIDs(msg.DecryptedMessage)
 			}
 		} else if msg.Message.EncryptedData2 != nil {
 			msg.DecryptedData, err = c.AuthData.RequestCrypto.Decrypt(msg.Message.EncryptedData2)
 			if err != nil {
-				return nil, fmt.Errorf("failed to decrypt field 2 in data event: %w", err)
+				return msg, fmt.Errorf("failed to decrypt field 2 in data event: %w", err)
 			}
 			var ed2c gmproto.EncryptedData2Container
 			err = proto.Unmarshal(msg.DecryptedData, &ed2c)
@@ -125,16 +126,19 @@ func (c *Client) decryptInternalMessage(data *gmproto.IncomingRPCMessage) (*Inco
 				c.Logger.Trace().
 					Str("data", base64.StdEncoding.EncodeToString(msg.DecryptedData)).
 					Msg("Errored decrypted data event content")
-				return nil, fmt.Errorf("failed to decode decrypted field 2 data event: %w", err)
+				return msg, fmt.Errorf("failed to decode decrypted field 2 data event: %w", err)
 			}
-			c.Logger.Debug().
+			logEvt := c.Logger.Debug().
 				Str("message_id", data.ResponseID).
 				Str("request_id", msg.Message.SessionID).
 				Stringer("message_action", msg.Message.Action).
 				Int("data_length", len(msg.DecryptedData)).
 				Int("unknown_length", len(ed2c.ProtoReflect().GetUnknown())).
-				Bool("has_account_change", ed2c.AccountChange != nil).
-				Msg("Got data event with encrypted data in field 11")
+				Bool("has_account_change", ed2c.AccountChange != nil)
+			if unknown := ed2c.ProtoReflect().GetUnknown(); len(unknown) > 0 {
+				logEvt.Str("unknown_shape", shape.Protowire(unknown))
+			}
+			logEvt.Msg("Got data event with encrypted data in field 11")
 			// Hacky hack to have User.handleAccountChange do the right-ish thing on startup
 			if strings.ContainsRune(ed2c.GetAccountChange().GetAccount(), '@') {
 				c.triggerEvent(&events.AccountChange{
@@ -275,6 +279,14 @@ func (c *Client) HandleRPCMsg(rawMsg *gmproto.IncomingRPCMessage) {
 		if !c.AuthData.DestPairedAt.IsZero() {
 			evt = evt.Time("dest_paired_at", c.AuthData.DestPairedAt)
 		}
+		if msg != nil && msg.Message != nil {
+			evt = evt.Stringer("message_action", msg.Message.Action)
+			if len(msg.DecryptedData) > 0 {
+				evt = evt.Str("payload_shape", shape.Protowire(msg.DecryptedData))
+			}
+		} else if len(rawMsg.GetMessageData()) > 0 {
+			evt = evt.Str("payload_shape", shape.Protowire(rawMsg.GetMessageData()))
+		}
 		evt.Msg("Failed to decode incoming RPC message")
 		c.sessionHandler.queueMessageAck(rawMsg.ResponseID)
 		if fatal {
@@ -341,6 +353,9 @@ func (c *Client) handleUpdatesEvent(msg *IncomingRPCMessage) {
 				Msg("Unexpected data type in GET_UPDATES event")
 			return
 		}
+		if msg.Message.EncryptedData == nil && msg.Message.EncryptedData2 != nil {
+			return
+		}
 
 		switch evt := data.Event.(type) {
 		case *gmproto.UpdateEvents_UserAlertEvent:
@@ -398,17 +413,44 @@ func (c *Client) handleUpdatesEvent(msg *IncomingRPCMessage) {
 			})
 
 		default:
-			c.Logger.Warn().
-				Str("evt_data", base64.StdEncoding.EncodeToString(msg.GetMessageData())).
-				Str("decrypted_data", base64.StdEncoding.EncodeToString(msg.DecryptedData)).
-				Msg("Got unknown event type")
+			logEvt := c.Logger.Warn()
+			if rpcUnknown := shape.ProtoUnknownFields(msg.Message); len(rpcUnknown) > 0 {
+				logEvt.Ints32("rpc_unknown_fields", rpcUnknown)
+			}
+			if len(msg.DecryptedData) > 0 {
+				logEvt.Str("decrypted_shape", shape.Protowire(msg.DecryptedData))
+			} else if len(msg.Message.GetUnencryptedData()) > 0 {
+				logEvt.Str("unencrypted_shape", shape.Protowire(msg.Message.GetUnencryptedData()))
+			} else if len(msg.GetMessageData()) > 0 {
+				logEvt.Str("evt_shape", shape.Protowire(msg.GetMessageData()))
+			}
+			logEvt.Msg("Got unknown event type")
+			if traceEvt := c.Logger.Trace(); traceEvt.Enabled() {
+				traceEvt.
+					Str("evt_data", base64.StdEncoding.EncodeToString(msg.GetMessageData())).
+					Str("decrypted_data", base64.StdEncoding.EncodeToString(msg.DecryptedData)).
+					Msg("Unknown event data")
+			}
 		}
 	default:
-		c.Logger.Debug().
+		logEvt := c.Logger.Debug().
 			Str("request_id", msg.Message.SessionID).
-			Str("action_type", msg.Message.Action.String()).
-			Bool("is_old", msg.IsOld).
-			Msg("Got unexpected response")
+			Stringer("action_type", msg.Message.Action).
+			Bool("is_old", msg.IsOld)
+		if msg.DecryptedMessage != nil && len(msg.DecryptedData) > 0 {
+			logEvt.Ints32("set_fields", shape.ProtoFields(msg.DecryptedMessage))
+			if unknown := shape.ProtoUnknownFields(msg.DecryptedMessage); len(unknown) > 0 {
+				logEvt.Ints32("unknown_fields", unknown)
+			}
+		} else if len(msg.DecryptedData) > 0 {
+			logEvt.Str("payload_shape", shape.Protowire(msg.DecryptedData))
+		} else if len(msg.Message.GetUnencryptedData()) > 0 {
+			logEvt.Str("unencrypted_shape", shape.Protowire(msg.Message.GetUnencryptedData()))
+		}
+		if rpcUnknown := shape.ProtoUnknownFields(msg.Message); len(rpcUnknown) > 0 {
+			logEvt.Ints32("rpc_unknown_fields", rpcUnknown)
+		}
+		logEvt.Msg("Got unexpected response")
 		c.Logger.Trace().
 			Str("request_id", msg.Message.SessionID).
 			Str("evt_data", base64.StdEncoding.EncodeToString(msg.GetMessageData())).
