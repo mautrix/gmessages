@@ -262,7 +262,7 @@ type participantThumbnails struct {
 }
 
 func (gc *GMClient) shouldUpdateGhostAvatar(meta *GhostMetadata, contactID, phone string) bool {
-	if !gc.PhoneResponding {
+	if !gc.PhoneResponding.Load() {
 		return false
 	} else if meta.ContactID == contactID && time.Since(meta.AvatarUpdateTS.Time) < MinAvatarUpdateInterval {
 		return false

@@ -287,7 +287,7 @@ func (gc *GMClient) getOrFetchContacts(ctx context.Context, needMore func([]*gmp
 		contacts := gc.cachedContacts
 		refresh = refresh && time.Since(gc.contactsFetchedAt) >= contactCacheTTL
 		more := !refresh && gc.contactsNextPage != "" && needMore != nil && needMore(contacts)
-		if !gc.PhoneResponding || (!refresh && !more) {
+		if !gc.PhoneResponding.Load() || (!refresh && !more) {
 			gc.contactsFetchLock.Unlock()
 			return contacts, nil
 		}
