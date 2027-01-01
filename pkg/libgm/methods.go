@@ -217,10 +217,23 @@ func (c *Client) ackBrowserPresence(ctx context.Context) {
 }
 
 func (c *Client) GetFullSizeImage(ctx context.Context, messageID, actionMessageID string) (*gmproto.Message, error) {
+	return c.getFullSizeImage(ctx, messageID, actionMessageID, true)
+}
+
+func (c *Client) GetFullSizeImageBackground(ctx context.Context, messageID, actionMessageID string) (*gmproto.Message, error) {
+	return c.getFullSizeImage(ctx, messageID, actionMessageID, false)
+}
+
+func (c *Client) getFullSizeImage(ctx context.Context, messageID, actionMessageID string, userInitiated bool) (*gmproto.Message, error) {
 	payload := &gmproto.GetFullSizeImageRequest{MessageID: messageID, ActionMessageID: actionMessageID}
 	actionType := gmproto.ActionType_GET_FULL_SIZE_IMAGE
 
-	response, err := typedResponse[*gmproto.GetFullSizeImageResponse](c.getSessionHandler().sendMessage(ctx, actionType, payload))
+	sh := c.getSessionHandler()
+	send := sh.sendMessage
+	if userInitiated {
+		send = sh.sendUserMessage
+	}
+	response, err := typedResponse[*gmproto.GetFullSizeImageResponse](send(ctx, actionType, payload))
 	if err != nil {
 		return nil, err
 	}

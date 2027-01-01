@@ -847,7 +847,11 @@ func (m *MessageUpdateEvent) GetTimestamp() time.Time {
 const MaxDelayForNewMessagePart = 24 * time.Hour
 
 func (m *MessageUpdateEvent) ConvertEdit(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, existing []*database.Message) (*bridgev2.ConvertedEdit, error) {
-	converted := m.g.convertGoogleMessage(ctx, portal, intent, m.WrappedMessage, len(existing) == 1, existing)
+	var preserveExisting DBMessages
+	if !m.chatIDChanged {
+		preserveExisting = existing
+	}
+	converted := m.g.convertGoogleMessage(ctx, portal, intent, m.WrappedMessage, len(existing) == 1, preserveExisting)
 	if converted == nil || len(converted.Parts) == 0 {
 		if DBMessages(existing).HasPendingMedia() && hasUnsupportedRBMMedia(m.Message) {
 			return &bridgev2.ConvertedEdit{
@@ -1822,7 +1826,16 @@ func (gc *GMClient) convertGoogleMessage(ctx context.Context, portal *bridgev2.P
 		}
 		if data.MediaContent.MediaID == "" && existingPart != nil {
 			oldMeta := existingPart.Metadata.(*MessageMetadata)
-			if oldMeta.MediaID != "" && !oldMeta.MediaPending && !oldMeta.MediaFailed && (oldMeta.TextHash == "" || oldMeta.TextHash == newTextHash) {
+			captionUnchanged := oldMeta.TextHash == ""
+			if allowMergeCaption && textPart != nil {
+				textMeta := textPart.DBMetadata.(*MessageMetadata)
+				captionUnchanged = oldMeta.TextHash == newTextHash &&
+					oldMeta.HasLinkPreview == textMeta.HasLinkPreview &&
+					oldMeta.GlobalMediaStatus == textMeta.GlobalMediaStatus
+			} else {
+				captionUnchanged = captionUnchanged && oldMeta.GlobalMediaStatus == dbMeta.GlobalMediaStatus
+			}
+			if oldMeta.MediaID != "" && !oldMeta.MediaPending && !oldMeta.MediaFailed && captionUnchanged {
 				dbMeta.MediaID = oldMeta.MediaID
 				dbMeta.MediaIsThumbnail = oldMeta.MediaIsThumbnail
 				if gc.Main.directMedia {
@@ -2048,7 +2061,6 @@ func isPermanentMediaError(err error) bool {
 const (
 	pendingMediaRequestDelay = 1 * time.Minute
 	pendingMediaMaxAge       = 24 * time.Hour
-	maxFullMediaQueueSize    = 256
 )
 
 type fullMediaRequestKey struct {
@@ -2184,14 +2196,6 @@ func (gc *GMClient) enqueueFullMediaRequest(messageID, actionMessageID, thumbnai
 	if _, queued := gc.fullMediaQueued[key]; queued {
 		return
 	}
-	if len(gc.fullMediaQueue) >= maxFullMediaQueueSize {
-		gc.UserLogin.Log.Debug().
-			Str("action", "request full size media").
-			Str("message_id", messageID).
-			Str("part_id", actionMessageID).
-			Msg("Full media request queue is full, skipping")
-		return
-	}
 	gc.fullMediaQueued[key] = struct{}{}
 	gc.fullMediaQueue = append(gc.fullMediaQueue, fullMediaRequest{
 		fullMediaRequestKey: key,
@@ -2300,7 +2304,7 @@ func (gc *GMClient) requestFullMediaItem(ctx context.Context, req fullMediaReque
 			}
 		}
 	}
-	msg, err := cli.GetFullSizeImage(reqCtx, req.MessageID, req.ActionMessageID)
+	msg, err := cli.GetFullSizeImageBackground(reqCtx, req.MessageID, req.ActionMessageID)
 	if err != nil {
 		if ctx.Err() != nil {
 			log.Debug().Err(err).Msg("Cancelled full media request")
