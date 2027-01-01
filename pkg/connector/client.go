@@ -60,6 +60,12 @@ type GMClient struct {
 	Meta      *UserLoginMetadata
 
 	fullMediaRequests          *exsync.Set[fullMediaRequestKey]
+	fullMediaLock              sync.Mutex
+	fullMediaQueue             []fullMediaRequest
+	fullMediaQueued            map[fullMediaRequestKey]struct{}
+	fullMediaRunning           bool
+	fullMediaCancel            context.CancelFunc
+	fullMediaGen               uint64
 	pendingMediaReqs           *exsync.Set[fullMediaRequestKey]
 	directMediaRefreshes       singleflight.Group
 	directMediaRefreshWaiters  *exsync.Map[fullMediaRequestKey, chan *gmproto.MediaContent]
@@ -147,6 +153,7 @@ func (gc *GMConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 		longPollingError:    errors.New("not connected"),
 		PhoneResponding:     true,
 		fullMediaRequests:   exsync.NewSet[fullMediaRequestKey](),
+		fullMediaQueued:     make(map[fullMediaRequestKey]struct{}),
 		pendingMediaReqs:    exsync.NewSet[fullMediaRequestKey](),
 		conversationMeta:    make(map[string]*conversationMeta),
 		chatInfoCache:       exsync.NewMap[string, *gmproto.Conversation](),
@@ -293,6 +300,7 @@ func (gc *GMClient) Disconnect() {
 	gc.ready = false
 	gc.browserInactiveType = ""
 	gc.pushThrottled.Store(false)
+	gc.stopFullMediaQueue()
 	if cancel := gc.stopChatListSync.Swap(nil); cancel != nil {
 		(*cancel)()
 	}

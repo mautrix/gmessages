@@ -220,7 +220,7 @@ func (c *Client) GetFullSizeImage(ctx context.Context, messageID, actionMessageI
 	payload := &gmproto.GetFullSizeImageRequest{MessageID: messageID, ActionMessageID: actionMessageID}
 	actionType := gmproto.ActionType_GET_FULL_SIZE_IMAGE
 
-	response, err := typedResponse[*gmproto.GetFullSizeImageResponse](c.getSessionHandler().sendUserMessage(ctx, actionType, payload))
+	response, err := typedResponse[*gmproto.GetFullSizeImageResponse](c.getSessionHandler().sendMessage(ctx, actionType, payload))
 	if err != nil {
 		return nil, err
 	}

@@ -847,7 +847,7 @@ func (m *MessageUpdateEvent) GetTimestamp() time.Time {
 const MaxDelayForNewMessagePart = 24 * time.Hour
 
 func (m *MessageUpdateEvent) ConvertEdit(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, existing []*database.Message) (*bridgev2.ConvertedEdit, error) {
-	converted := m.g.ConvertGoogleMessage(ctx, portal, intent, m.WrappedMessage, len(existing) == 1)
+	converted := m.g.convertGoogleMessage(ctx, portal, intent, m.WrappedMessage, len(existing) == 1, existing)
 	if converted == nil || len(converted.Parts) == 0 {
 		if DBMessages(existing).HasPendingMedia() && hasUnsupportedRBMMedia(m.Message) {
 			return &bridgev2.ConvertedEdit{
@@ -887,6 +887,7 @@ func (m *MessageUpdateEvent) ConvertEdit(ctx context.Context, portal *bridgev2.P
 					Msg("Not replacing already bridged media with unavailable update")
 				if !newMeta.MediaFailed {
 					newMeta.MediaID = oldMeta.MediaID
+					newMeta.MediaIsThumbnail = oldMeta.MediaIsThumbnail
 					if m.g.Main.directMedia {
 						newMeta.MediaKey, newMeta.MediaMIME = oldMeta.MediaKey, oldMeta.MediaMIME
 					}
@@ -1416,10 +1417,8 @@ func (dbm DBMessages) MessageWasEdited(new *gmproto.Message) (edited bool, chang
 			continue
 		}
 		subDict := zerolog.Dict()
-		bestMediaID := data.MediaContent.GetMediaID()
-		if bestMediaID == "" {
-			bestMediaID = data.MediaContent.GetThumbnailMediaID()
-		}
+		fullMediaID := data.MediaContent.GetMediaID()
+		bestMediaID := cmp.Or(fullMediaID, data.MediaContent.GetThumbnailMediaID())
 		subDict.Str("new_media_id", bestMediaID)
 		existingPart := dbm.findMediaPart(part.GetActionMessageID())
 		var didChange bool
@@ -1434,7 +1433,11 @@ func (dbm DBMessages) MessageWasEdited(new *gmproto.Message) (edited bool, chang
 			}
 			existingPartMeta := existingPart.Metadata.(*MessageMetadata)
 			subDict.Str("old_media_id", existingPartMeta.MediaID)
-			didChange = existingPartMeta.MediaID != bestMediaID && !slices.Contains(existingPartMeta.MediaIDs, bestMediaID)
+			if fullMediaID == "" && existingPartMeta.MediaID != "" && !existingPartMeta.MediaPending && !existingPartMeta.MediaFailed {
+				didChange = false
+			} else {
+				didChange = existingPartMeta.MediaID != bestMediaID && !slices.Contains(existingPartMeta.MediaIDs, bestMediaID)
+			}
 			subDict.Bool("did_change", didChange)
 		}
 		changes.Dict(part.GetActionMessageID(), subDict)
@@ -1773,6 +1776,10 @@ func (m *MessageEvent) ConvertMessage(ctx context.Context, portal *bridgev2.Port
 }
 
 func (gc *GMClient) ConvertGoogleMessage(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, m *libgm.WrappedMessage, allowMergeCaption bool) *bridgev2.ConvertedMessage {
+	return gc.convertGoogleMessage(ctx, portal, intent, m, allowMergeCaption, nil)
+}
+
+func (gc *GMClient) convertGoogleMessage(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, m *libgm.WrappedMessage, allowMergeCaption bool, existing DBMessages) *bridgev2.ConvertedMessage {
 	log := zerolog.Ctx(ctx)
 	var cm bridgev2.ConvertedMessage
 	dontBridge := shouldIgnoreStatus(m.GetMessageStatus().GetStatus(), portal.RoomType == database.RoomTypeDM)
@@ -1781,7 +1788,7 @@ func (gc *GMClient) ConvertGoogleMessage(ctx context.Context, portal *bridgev2.P
 			MessageID: gc.MakeMessageID(m.GetReplyMessage().GetMessageID()),
 		}
 	}
-	textPart, _ := getTextPart(m.Message)
+	textPart, newTextHash := getTextPart(m.Message)
 	if textPart != nil {
 		textPart.DontBridge = dontBridge
 		if !dontBridge && len(textPart.Content.BeeperLinkPreviews) > 0 {
@@ -1796,6 +1803,7 @@ func (gc *GMClient) ConvertGoogleMessage(ctx context.Context, portal *bridgev2.P
 			continue
 		}
 		var content event.MessageEventContent
+		partDontBridge := dontBridge
 		dbMeta := &MessageMetadata{
 			Type:        m.GetMessageStatus().GetStatus(),
 			MessageType: m.GetType(),
@@ -1807,6 +1815,30 @@ func (gc *GMClient) ConvertGoogleMessage(ctx context.Context, portal *bridgev2.P
 			dbMeta.GlobalPartCount = len(m.MessageInfo)
 			dbMeta.GlobalMediaStatus = downloadPendingStatusMessage(m.GetMessageStatus().GetStatus())
 			isFirstPart = false
+		}
+		var existingPart *database.Message
+		if len(existing) > 0 {
+			existingPart = existing.findMediaPart(part.GetActionMessageID())
+		}
+		if data.MediaContent.MediaID == "" && existingPart != nil {
+			oldMeta := existingPart.Metadata.(*MessageMetadata)
+			if oldMeta.MediaID != "" && !oldMeta.MediaPending && !oldMeta.MediaFailed && (oldMeta.TextHash == "" || oldMeta.TextHash == newTextHash) {
+				dbMeta.MediaID = oldMeta.MediaID
+				dbMeta.MediaIsThumbnail = oldMeta.MediaIsThumbnail
+				if gc.Main.directMedia {
+					dbMeta.MediaKey, dbMeta.MediaMIME = oldMeta.MediaKey, oldMeta.MediaMIME
+				}
+				content = event.MessageEventContent{MsgType: event.MsgFile}
+				partDontBridge = true
+				cm.Parts = append(cm.Parts, &bridgev2.ConvertedMessagePart{
+					ID:         partID,
+					Type:       event.EventMessage,
+					Content:    &content,
+					DBMetadata: dbMeta,
+					DontBridge: partDontBridge,
+				})
+				continue
+			}
 		}
 		if data.MediaContent.MediaID == "" && data.MediaContent.ThumbnailMediaID == "" {
 			dbMeta.MediaPending = true
@@ -1830,6 +1862,7 @@ func (gc *GMClient) ConvertGoogleMessage(ctx context.Context, portal *bridgev2.P
 			}
 		} else {
 			dbMeta.MediaID = mediaID
+			dbMeta.MediaIsThumbnail = isThumbnail
 			log.Debug().
 				Str("part_id", part.GetActionMessageID()).
 				Str("media_id", mediaID).
@@ -1837,7 +1870,7 @@ func (gc *GMClient) ConvertGoogleMessage(ctx context.Context, portal *bridgev2.P
 				Bool("direct_media", len(dbMeta.MediaKey) > 0).
 				Msg("Converted media from Google Messages")
 			if isThumbnail {
-				go gc.requestFullMedia(ctx, m.MessageID, part.GetActionMessageID())
+				gc.enqueueFullMediaRequest(m.MessageID, part.GetActionMessageID(), mediaID)
 			}
 			content = *contentPtr
 		}
@@ -1846,7 +1879,7 @@ func (gc *GMClient) ConvertGoogleMessage(ctx context.Context, portal *bridgev2.P
 			Type:       event.EventMessage,
 			Content:    &content,
 			DBMetadata: dbMeta,
-			DontBridge: dontBridge,
+			DontBridge: partDontBridge,
 		})
 	}
 	if allowMergeCaption && textPart != nil && cm.MergeCaption() {
@@ -2015,11 +2048,17 @@ func isPermanentMediaError(err error) bool {
 const (
 	pendingMediaRequestDelay = 1 * time.Minute
 	pendingMediaMaxAge       = 24 * time.Hour
+	maxFullMediaQueueSize    = 256
 )
 
 type fullMediaRequestKey struct {
 	MessageID       string
 	ActionMessageID string
+}
+
+type fullMediaRequest struct {
+	fullMediaRequestKey
+	ThumbnailMediaID string
 }
 
 func isCompletedMessageStatus(status gmproto.MessageStatusType) bool {
@@ -2123,37 +2162,161 @@ func (gc *GMClient) queueFetchedFullMedia(ctx context.Context, msg *gmproto.Mess
 	})
 }
 
-func (gc *GMClient) requestFullMedia(ctx context.Context, messageID, actionMessageID string) {
+func (gc *GMClient) enqueueFullMediaRequest(messageID, actionMessageID, thumbnailMediaID string) {
 	if actionMessageID == "" {
 		return
 	}
 	cli := gc.Client
-	if cli == nil || !cli.IsLoggedIn() {
+	if cli == nil || !cli.IsLoggedIn() || !gc.PhoneResponding {
 		return
 	}
-	log := zerolog.Ctx(ctx)
 	key := fullMediaRequestKey{MessageID: messageID, ActionMessageID: actionMessageID}
-	if !gc.fullMediaRequests.Add(key) {
-		log.Debug().
+	if gc.fullMediaRequests.Has(key) {
+		gc.UserLogin.Log.Debug().
 			Str("action", "request full size media").
 			Str("message_id", messageID).
 			Str("part_id", actionMessageID).
 			Msg("Not re-requesting full size media")
 		return
 	}
-	msg, err := cli.GetFullSizeImage(ctx, messageID, actionMessageID)
-	if err != nil {
-		log.Err(err).
+	gc.fullMediaLock.Lock()
+	defer gc.fullMediaLock.Unlock()
+	if _, queued := gc.fullMediaQueued[key]; queued {
+		return
+	}
+	if len(gc.fullMediaQueue) >= maxFullMediaQueueSize {
+		gc.UserLogin.Log.Debug().
 			Str("action", "request full size media").
 			Str("message_id", messageID).
 			Str("part_id", actionMessageID).
-			Msg("Failed to request full media")
+			Msg("Full media request queue is full, skipping")
 		return
 	}
-	log.Debug().
+	gc.fullMediaQueued[key] = struct{}{}
+	gc.fullMediaQueue = append(gc.fullMediaQueue, fullMediaRequest{
+		fullMediaRequestKey: key,
+		ThumbnailMediaID:    thumbnailMediaID,
+	})
+	if !gc.fullMediaRunning {
+		ctx, cancel := context.WithCancel(gc.Main.br.BackgroundCtx)
+		gc.fullMediaCancel = cancel
+		gc.fullMediaRunning = true
+		gc.fullMediaGen++
+		gen := gc.fullMediaGen
+		go gc.processFullMediaQueue(ctx, gen)
+	}
+}
+
+func (gc *GMClient) stopFullMediaQueue() {
+	gc.fullMediaLock.Lock()
+	defer gc.fullMediaLock.Unlock()
+	gc.fullMediaGen++
+	if gc.fullMediaCancel != nil {
+		gc.fullMediaCancel()
+		gc.fullMediaCancel = nil
+	}
+	gc.fullMediaRunning = false
+	gc.fullMediaQueue = nil
+	clear(gc.fullMediaQueued)
+}
+
+func (gc *GMClient) processFullMediaQueue(ctx context.Context, gen uint64) {
+	defer func() {
+		gc.fullMediaLock.Lock()
+		if gc.fullMediaGen == gen {
+			gc.fullMediaRunning = false
+			if gc.fullMediaCancel != nil {
+				gc.fullMediaCancel()
+				gc.fullMediaCancel = nil
+			}
+		}
+		gc.fullMediaLock.Unlock()
+	}()
+	for {
+		gc.fullMediaLock.Lock()
+		if gc.fullMediaGen != gen || ctx.Err() != nil || len(gc.fullMediaQueue) == 0 {
+			if gc.fullMediaGen == gen {
+				gc.fullMediaRunning = false
+				if gc.fullMediaCancel != nil {
+					gc.fullMediaCancel()
+					gc.fullMediaCancel = nil
+				}
+			}
+			gc.fullMediaLock.Unlock()
+			return
+		}
+		req := gc.fullMediaQueue[0]
+		gc.fullMediaQueue[0] = fullMediaRequest{}
+		gc.fullMediaQueue = gc.fullMediaQueue[1:]
+		if len(gc.fullMediaQueue) == 0 {
+			gc.fullMediaQueue = nil
+		}
+		gc.fullMediaLock.Unlock()
+
+		keepGoing := gc.requestFullMediaItem(ctx, req)
+
+		gc.fullMediaLock.Lock()
+		if gc.fullMediaGen == gen {
+			delete(gc.fullMediaQueued, req.fullMediaRequestKey)
+			if !keepGoing {
+				gc.fullMediaQueue = nil
+				clear(gc.fullMediaQueued)
+				gc.fullMediaRunning = false
+				if gc.fullMediaCancel != nil {
+					gc.fullMediaCancel()
+					gc.fullMediaCancel = nil
+				}
+				gc.fullMediaLock.Unlock()
+				return
+			}
+		} else {
+			gc.fullMediaLock.Unlock()
+			return
+		}
+		gc.fullMediaLock.Unlock()
+	}
+}
+
+func (gc *GMClient) requestFullMediaItem(ctx context.Context, req fullMediaRequest) bool {
+	cli := gc.Client
+	if cli == nil || !cli.IsLoggedIn() || !gc.PhoneResponding {
+		return false
+	}
+	if gc.fullMediaRequests.Has(req.fullMediaRequestKey) {
+		return true
+	}
+	log := gc.UserLogin.Log.With().
 		Str("action", "request full size media").
-		Str("message_id", messageID).
-		Str("part_id", actionMessageID).
-		Msg("Requested full size media")
-	gc.queueFetchedFullMedia(ctx, msg, messageID, actionMessageID)
+		Str("message_id", req.MessageID).
+		Str("part_id", req.ActionMessageID).
+		Logger()
+	reqCtx := log.WithContext(ctx)
+	if parts, err := gc.Main.br.DB.Message.GetAllPartsByID(reqCtx, gc.UserLogin.ID, gc.MakeMessageID(req.MessageID)); err == nil {
+		if existingPart := DBMessages(parts).findMediaPart(req.ActionMessageID); existingPart != nil {
+			existingMeta := existingPart.Metadata.(*MessageMetadata)
+			if existingMeta.MediaID != "" && existingMeta.MediaID != req.ThumbnailMediaID && !existingMeta.MediaIsThumbnail && !existingMeta.MediaPending {
+				gc.fullMediaRequests.Add(req.fullMediaRequestKey)
+				return true
+			}
+		}
+	}
+	msg, err := cli.GetFullSizeImage(reqCtx, req.MessageID, req.ActionMessageID)
+	if err != nil {
+		if ctx.Err() != nil {
+			log.Debug().Err(err).Msg("Cancelled full media request")
+			return false
+		}
+		log.Err(err).Msg("Failed to request full media")
+		if errors.Is(err, libgm.ErrPhoneNotResponding) ||
+			errors.Is(err, libgm.ErrConnectionClosed) ||
+			errors.Is(err, libgm.ErrResponseWasAccountChange) ||
+			!gc.PhoneResponding {
+			return false
+		}
+		return true
+	}
+	gc.fullMediaRequests.Add(req.fullMediaRequestKey)
+	log.Debug().Msg("Requested full size media")
+	gc.queueFetchedFullMedia(reqCtx, msg, req.MessageID, req.ActionMessageID)
+	return true
 }
