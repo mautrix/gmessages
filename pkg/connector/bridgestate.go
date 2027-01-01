@@ -107,7 +107,7 @@ func (gc *GMClient) FillBridgeState(state status.BridgeState) status.BridgeState
 			state.StateEvent = status.StateConnecting
 			state.Error = GMConnecting
 		}
-		if !gc.PhoneResponding {
+		if !gc.PhoneResponding.Load() {
 			state.StateEvent = status.StateTransientDisconnect
 			state.Error = GMPhoneNotResponding
 			state.UserAction = status.UserActionOpenNative

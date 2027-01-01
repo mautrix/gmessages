@@ -187,7 +187,7 @@ func (gc *GMConnector) Download(ctx context.Context, mediaID networkid.MediaID, 
 	data, size, err := cli.DownloadMedia(ctx, meta.MediaID, meta.MediaKey)
 	var httpErr events.HTTPError
 	if errors.As(err, &httpErr) && (httpErr.Resp.StatusCode == http.StatusNotFound || httpErr.Resp.StatusCode == http.StatusGone) {
-		if !client.PhoneResponding {
+		if !client.PhoneResponding.Load() {
 			return nil, errDirectMediaRefreshFailed
 		}
 		media, refreshErr := client.refreshDirectMedia(ctx, cli, fullMediaRequestKey{MessageID: messageID, ActionMessageID: actionMessageID}, meta.MediaIDs)

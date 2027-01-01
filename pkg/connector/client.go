@@ -76,7 +76,7 @@ type GMClient struct {
 	SwitchedToGoogleLogin    bool
 	batteryLow               bool
 	mobileData               bool
-	PhoneResponding          bool
+	PhoneResponding          atomic.Bool
 	ready                    bool
 	sessionID                string
 	batteryLowAlertSent      time.Time
@@ -151,7 +151,6 @@ func (gc *GMConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 		Meta:      login.Metadata.(*UserLoginMetadata),
 
 		longPollingError:    errors.New("not connected"),
-		PhoneResponding:     true,
 		fullMediaRequests:   exsync.NewSet[fullMediaRequestKey](),
 		fullMediaQueued:     make(map[fullMediaRequestKey]struct{}),
 		pendingMediaReqs:    exsync.NewSet[fullMediaRequestKey](),
@@ -168,6 +167,7 @@ func (gc *GMConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 
 		messageQueue: make(chan func(), 128),
 	}
+	gcli.PhoneResponding.Store(true)
 	convs, err := gc.DB.DirectConversation.GetAll(ctx, login.ID)
 	if err != nil {
 		return err
@@ -294,7 +294,7 @@ func (gc *GMClient) deleteEmptyIDPortal(ctx context.Context) {
 
 func (gc *GMClient) Disconnect() {
 	gc.longPollingError = errors.New("not connected")
-	gc.PhoneResponding = true
+	gc.PhoneResponding.Store(true)
 	gc.batteryLow = false
 	gc.SwitchedToGoogleLogin = false
 	gc.ready = false

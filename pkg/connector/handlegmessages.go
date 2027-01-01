@@ -91,11 +91,12 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 		go gc.checkPairedPhone()
 		gc.UserLogin.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
 	case *events.PhoneNotResponding:
-		gc.PhoneResponding = false
+		gc.PhoneResponding.Store(false)
+		gc.stopFullMediaQueue()
 		go gc.checkPairedPhone()
 		gc.UserLogin.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
 	case *events.PhoneRespondingAgain:
-		gc.PhoneResponding = true
+		gc.PhoneResponding.Store(true)
 		gc.UserLogin.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
 	case *events.HackySetActiveMayFail:
 		go gc.hackyResetActive()
@@ -665,7 +666,7 @@ const pairedPhoneCheckInterval = 6 * time.Hour
 
 func (gc *GMClient) checkPairedPhone() {
 	cli, sess := gc.Client, gc.Meta.Session
-	if gc.PhoneResponding || cli == nil || sess == nil || !sess.IsGoogleAccount() ||
+	if gc.PhoneResponding.Load() || cli == nil || sess == nil || !sess.IsGoogleAccount() ||
 		!gc.phoneCheckRunning.CompareAndSwap(false, true) {
 		return
 	}
@@ -686,7 +687,7 @@ func (gc *GMClient) checkPairedPhone() {
 		log.Warn().Err(err).Msg("Failed to check if the paired phone is still registered")
 	} else if registered {
 		log.Debug().Msg("Paired phone is still registered on the Google account")
-	} else if gc.Client != cli || gc.PhoneResponding {
+	} else if gc.Client != cli || gc.PhoneResponding.Load() {
 		log.Debug().Msg("Paired phone is no longer registered, but the phone responded or the client was replaced")
 	} else {
 		log.Warn().Msg("Paired phone is no longer registered on the Google account")
@@ -706,14 +707,14 @@ func (gc *GMClient) hackyResetActive() {
 	gc.noDataReceivedRecently = false
 	gc.lastDataReceived = time.Time{}
 	time.Sleep(7 * time.Second)
-	if !gc.ready && gc.PhoneResponding && gc.Client != nil {
+	if !gc.ready && gc.PhoneResponding.Load() && gc.Client != nil {
 		gc.UserLogin.Log.Warn().Msg("Client is still not ready, trying to re-set active session")
 		err := gc.Client.SetActiveSession(gc.UserLogin.Log.WithContext(context.TODO()))
 		if err != nil {
 			gc.UserLogin.Log.Err(err).Msg("Failed to re-set active session")
 		}
 		time.Sleep(7 * time.Second)
-		if !gc.ready && gc.PhoneResponding && gc.Client != nil {
+		if !gc.ready && gc.PhoneResponding.Load() && gc.Client != nil {
 			gc.UserLogin.Log.Warn().Msg("Client is still not ready, reconnecting")
 			gc.ResetClient()
 			gc.Connect(gc.UserLogin.Log.WithContext(context.TODO()))
@@ -799,15 +800,17 @@ func (r *ReactionSyncEvent) GetReactions() *bridgev2.ReactionSyncData {
 
 type MessageUpdateEvent struct {
 	*libgm.WrappedMessage
-	g             *GMClient
-	bundle        []*database.Message
-	chatIDChanged bool
+	g                *GMClient
+	bundle           []*database.Message
+	chatIDChanged    bool
+	pendingFullMedia []fullMediaRequest
 }
 
 var (
 	_ bridgev2.RemoteEdit                  = (*MessageUpdateEvent)(nil)
 	_ bridgev2.RemoteEventWithBundledParts = (*MessageUpdateEvent)(nil)
 	_ bridgev2.RemoteEventWithTimestamp    = (*MessageUpdateEvent)(nil)
+	_ bridgev2.RemotePostHandlerWithResult = (*MessageUpdateEvent)(nil)
 )
 
 func (m *MessageUpdateEvent) GetType() bridgev2.RemoteEventType {
@@ -851,7 +854,7 @@ func (m *MessageUpdateEvent) ConvertEdit(ctx context.Context, portal *bridgev2.P
 	if !m.chatIDChanged {
 		preserveExisting = existing
 	}
-	converted := m.g.convertGoogleMessage(ctx, portal, intent, m.WrappedMessage, len(existing) == 1, preserveExisting)
+	converted := m.g.convertGoogleMessage(ctx, portal, intent, m.WrappedMessage, len(existing) == 1, preserveExisting, &m.pendingFullMedia)
 	if converted == nil || len(converted.Parts) == 0 {
 		if DBMessages(existing).HasPendingMedia() && hasUnsupportedRBMMedia(m.Message) {
 			return &bridgev2.ConvertedEdit{
@@ -874,6 +877,15 @@ func (m *MessageUpdateEvent) ConvertEdit(ctx context.Context, portal *bridgev2.P
 	newMainMeta.MSSFailSent = prevMainMeta.MSSFailSent
 	newMainMeta.MSSDeliverySent = prevMainMeta.MSSDeliverySent
 	newMainMeta.ReadReceiptSent = prevMainMeta.ReadReceiptSent
+
+	for i := range m.pendingFullMedia {
+		if existingPart := DBMessages(existing).findMediaPart(m.pendingFullMedia[i].ActionMessageID); existingPart != nil {
+			oldMeta := existingPart.Metadata.(*MessageMetadata)
+			if oldMeta.MediaID != "" && !oldMeta.MediaIsThumbnail && !oldMeta.MediaPending && !oldMeta.MediaFailed {
+				m.pendingFullMedia[i].forceRetry = true
+			}
+		}
+	}
 
 	for _, part := range converted.Parts {
 		if existingPart, ok := existingPartMap[part.ID]; ok {
@@ -909,6 +921,12 @@ func (m *MessageUpdateEvent) ConvertEdit(ctx context.Context, portal *bridgev2.P
 		} else if m.chatIDChanged || time.Since(time.UnixMicro(m.Timestamp)) < MaxDelayForNewMessagePart {
 			newParts = append(newParts, part)
 		} else {
+			if len(m.pendingFullMedia) > 0 {
+				partID := part.DBMetadata.(*MessageMetadata).MediaPartID
+				m.pendingFullMedia = slices.DeleteFunc(m.pendingFullMedia, func(req fullMediaRequest) bool {
+					return req.ActionMessageID == partID
+				})
+			}
 			zerolog.Ctx(ctx).Warn().
 				Any("existing_parts", maps.Keys(existingPartMap)).
 				Str("part_id", string(part.ID)).
@@ -926,9 +944,22 @@ func (m *MessageUpdateEvent) ConvertEdit(ctx context.Context, portal *bridgev2.P
 	}, nil
 }
 
+func (m *MessageUpdateEvent) PostHandleWithResult(ctx context.Context, portal *bridgev2.Portal, res bridgev2.EventHandlingResult) bridgev2.EventHandlingResult {
+	if res.Success {
+		for _, req := range m.pendingFullMedia {
+			if req.forceRetry {
+				m.g.fullMediaRequests.Remove(req.fullMediaRequestKey)
+			}
+			m.g.enqueueFullMediaRequest(req)
+		}
+	}
+	return res
+}
+
 type MessageEvent struct {
 	*libgm.WrappedMessage
-	g *GMClient
+	g                *GMClient
+	pendingFullMedia []fullMediaRequest
 }
 
 var (
@@ -941,6 +972,7 @@ var (
 	_ bridgev2.RemoteEventWithStreamOrder     = (*MessageEvent)(nil)
 	_ bridgev2.RemoteChatResyncBackfillBundle = (*MessageEvent)(nil)
 	_ bridgev2.RemoteChatResyncWithInfo       = (*MessageEvent)(nil)
+	_ bridgev2.RemotePostHandlerWithResult    = (*MessageEvent)(nil)
 )
 
 func (m *MessageEvent) GetType() bridgev2.RemoteEventType {
@@ -1126,7 +1158,7 @@ func (gc *GMClient) getChatInfoWithFetch(ctx context.Context, conversationID str
 	if ok {
 		return chatInfo
 	}
-	if ctx.Value(contextKeyNoFetch) != nil || !gc.PhoneResponding {
+	if ctx.Value(contextKeyNoFetch) != nil || !gc.PhoneResponding.Load() {
 		return nil
 	}
 	cli := gc.Client
@@ -1439,6 +1471,8 @@ func (dbm DBMessages) MessageWasEdited(new *gmproto.Message) (edited bool, chang
 			subDict.Str("old_media_id", existingPartMeta.MediaID)
 			if fullMediaID == "" && existingPartMeta.MediaID != "" && !existingPartMeta.MediaPending && !existingPartMeta.MediaFailed {
 				didChange = false
+			} else if fullMediaID != "" && existingPartMeta.MediaIsThumbnail {
+				didChange = true
 			} else {
 				didChange = existingPartMeta.MediaID != bestMediaID && !slices.Contains(existingPartMeta.MediaIDs, bestMediaID)
 			}
@@ -1776,14 +1810,23 @@ func (m *MessageEvent) ConvertMessage(ctx context.Context, portal *bridgev2.Port
 			return nil, fmt.Errorf("%w: not handling old message", bridgev2.ErrIgnoringRemoteEvent)
 		}
 	}
-	return m.g.ConvertGoogleMessage(ctx, portal, intent, m.WrappedMessage, true), nil
+	return m.g.convertGoogleMessage(ctx, portal, intent, m.WrappedMessage, true, nil, &m.pendingFullMedia), nil
+}
+
+func (m *MessageEvent) PostHandleWithResult(ctx context.Context, portal *bridgev2.Portal, res bridgev2.EventHandlingResult) bridgev2.EventHandlingResult {
+	if res.Success {
+		for _, req := range m.pendingFullMedia {
+			m.g.enqueueFullMediaRequest(req)
+		}
+	}
+	return res
 }
 
 func (gc *GMClient) ConvertGoogleMessage(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, m *libgm.WrappedMessage, allowMergeCaption bool) *bridgev2.ConvertedMessage {
-	return gc.convertGoogleMessage(ctx, portal, intent, m, allowMergeCaption, nil)
+	return gc.convertGoogleMessage(ctx, portal, intent, m, allowMergeCaption, nil, nil)
 }
 
-func (gc *GMClient) convertGoogleMessage(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, m *libgm.WrappedMessage, allowMergeCaption bool, existing DBMessages) *bridgev2.ConvertedMessage {
+func (gc *GMClient) convertGoogleMessage(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, m *libgm.WrappedMessage, allowMergeCaption bool, existing DBMessages, pendingFullMedia *[]fullMediaRequest) *bridgev2.ConvertedMessage {
 	log := zerolog.Ctx(ctx)
 	var cm bridgev2.ConvertedMessage
 	dontBridge := shouldIgnoreStatus(m.GetMessageStatus().GetStatus(), portal.RoomType == database.RoomTypeDM)
@@ -1883,7 +1926,18 @@ func (gc *GMClient) convertGoogleMessage(ctx context.Context, portal *bridgev2.P
 				Bool("direct_media", len(dbMeta.MediaKey) > 0).
 				Msg("Converted media from Google Messages")
 			if isThumbnail {
-				gc.enqueueFullMediaRequest(m.MessageID, part.GetActionMessageID(), mediaID)
+				req := fullMediaRequest{
+					fullMediaRequestKey: fullMediaRequestKey{
+						MessageID:       m.MessageID,
+						ActionMessageID: part.GetActionMessageID(),
+					},
+					ThumbnailMediaID: mediaID,
+				}
+				if pendingFullMedia != nil {
+					*pendingFullMedia = append(*pendingFullMedia, req)
+				} else {
+					gc.enqueueFullMediaRequest(req)
+				}
 			}
 			content = *contentPtr
 		}
@@ -2071,6 +2125,7 @@ type fullMediaRequestKey struct {
 type fullMediaRequest struct {
 	fullMediaRequestKey
 	ThumbnailMediaID string
+	forceRetry       bool
 }
 
 func isCompletedMessageStatus(status gmproto.MessageStatusType) bool {
@@ -2121,7 +2176,7 @@ func (gc *GMClient) requestPendingMedia(key fullMediaRequestKey) {
 	if !meta.MediaPending || meta.MediaID != "" {
 		return
 	}
-	if !gc.PhoneResponding {
+	if !gc.PhoneResponding.Load() {
 		return
 	}
 	msg, err := cli.GetFullSizeImage(ctx, key.MessageID, key.ActionMessageID)
@@ -2159,7 +2214,7 @@ func (gc *GMClient) queueFetchedFullMedia(ctx context.Context, msg *gmproto.Mess
 		return
 	}
 	existingMeta := existingPart.Metadata.(*MessageMetadata)
-	if existingMeta.MediaID == mediaID || slices.Contains(existingMeta.MediaIDs, mediaID) {
+	if existingMeta.MediaID == mediaID || (!existingMeta.MediaIsThumbnail && slices.Contains(existingMeta.MediaIDs, mediaID)) {
 		return
 	}
 	wrapped := &libgm.WrappedMessage{
@@ -2174,33 +2229,32 @@ func (gc *GMClient) queueFetchedFullMedia(ctx context.Context, msg *gmproto.Mess
 	})
 }
 
-func (gc *GMClient) enqueueFullMediaRequest(messageID, actionMessageID, thumbnailMediaID string) {
-	if actionMessageID == "" {
+func (gc *GMClient) enqueueFullMediaRequest(req fullMediaRequest) {
+	if req.ActionMessageID == "" {
 		return
 	}
 	cli := gc.Client
-	if cli == nil || !cli.IsLoggedIn() || !gc.PhoneResponding {
+	if cli == nil || !cli.IsLoggedIn() || !gc.PhoneResponding.Load() {
 		return
 	}
-	key := fullMediaRequestKey{MessageID: messageID, ActionMessageID: actionMessageID}
-	if gc.fullMediaRequests.Has(key) {
+	if gc.fullMediaRequests.Has(req.fullMediaRequestKey) {
 		gc.UserLogin.Log.Debug().
 			Str("action", "request full size media").
-			Str("message_id", messageID).
-			Str("part_id", actionMessageID).
+			Str("message_id", req.MessageID).
+			Str("part_id", req.ActionMessageID).
 			Msg("Not re-requesting full size media")
 		return
 	}
 	gc.fullMediaLock.Lock()
 	defer gc.fullMediaLock.Unlock()
-	if _, queued := gc.fullMediaQueued[key]; queued {
+	if !gc.PhoneResponding.Load() {
 		return
 	}
-	gc.fullMediaQueued[key] = struct{}{}
-	gc.fullMediaQueue = append(gc.fullMediaQueue, fullMediaRequest{
-		fullMediaRequestKey: key,
-		ThumbnailMediaID:    thumbnailMediaID,
-	})
+	if _, queued := gc.fullMediaQueued[req.fullMediaRequestKey]; queued {
+		return
+	}
+	gc.fullMediaQueued[req.fullMediaRequestKey] = struct{}{}
+	gc.fullMediaQueue = append(gc.fullMediaQueue, req)
 	if !gc.fullMediaRunning {
 		ctx, cancel := context.WithCancel(gc.Main.br.BackgroundCtx)
 		gc.fullMediaCancel = cancel
@@ -2283,7 +2337,7 @@ func (gc *GMClient) processFullMediaQueue(ctx context.Context, gen uint64) {
 
 func (gc *GMClient) requestFullMediaItem(ctx context.Context, req fullMediaRequest) bool {
 	cli := gc.Client
-	if cli == nil || !cli.IsLoggedIn() || !gc.PhoneResponding {
+	if cli == nil || !cli.IsLoggedIn() || !gc.PhoneResponding.Load() {
 		return false
 	}
 	if gc.fullMediaRequests.Has(req.fullMediaRequestKey) {
@@ -2314,7 +2368,7 @@ func (gc *GMClient) requestFullMediaItem(ctx context.Context, req fullMediaReque
 		if errors.Is(err, libgm.ErrPhoneNotResponding) ||
 			errors.Is(err, libgm.ErrConnectionClosed) ||
 			errors.Is(err, libgm.ErrResponseWasAccountChange) ||
-			!gc.PhoneResponding {
+			!gc.PhoneResponding.Load() {
 			return false
 		}
 		return true

@@ -438,7 +438,7 @@ func (gc *GMClient) recoverReceiveStall(ctx context.Context) {
 		}
 		delay = stallRecoveryRecheckDelay
 		cli := gc.Client
-		if cli == nil || !gc.ready || !gc.PhoneResponding || gc.browserInactiveType != "" {
+		if cli == nil || !gc.ready || !gc.PhoneResponding.Load() || gc.browserInactiveType != "" {
 			return
 		}
 		if !gc.noDataReceivedRecently {
