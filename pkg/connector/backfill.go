@@ -122,6 +122,7 @@ func (gc *GMClient) FetchMessages(ctx context.Context, params bridgev2.FetchMess
 		ApproxTotalCount: int(resp.TotalMessages),
 	}
 	var lastRawMsg *gmproto.Message
+	var pendingFullMedia []fullMediaRequest
 	for i, msg := range resp.Messages {
 		msgTS := time.UnixMicro(msg.Timestamp)
 		log := zerolog.Ctx(ctx).With().Str("message_id", msg.MessageID).Time("message_ts", msgTS).Logger()
@@ -149,10 +150,10 @@ func (gc *GMClient) FetchMessages(ctx context.Context, params bridgev2.FetchMess
 		}
 		rawData, _ := proto.Marshal(msg)
 		backfillMsg := &bridgev2.BackfillMessage{
-			ConvertedMessage: gc.ConvertGoogleMessage(ctx, params.Portal, intent, &libgm.WrappedMessage{
+			ConvertedMessage: gc.convertGoogleMessage(ctx, params.Portal, intent, &libgm.WrappedMessage{
 				Message: msg,
 				Data:    rawData,
-			}, true),
+			}, true, nil, &pendingFullMedia),
 			Sender:      sender,
 			ID:          gc.MakeMessageID(msg.MessageID),
 			TxnID:       networkid.TransactionID(msg.TmpID),
@@ -165,6 +166,11 @@ func (gc *GMClient) FetchMessages(ctx context.Context, params bridgev2.FetchMess
 	}
 	if len(fetchResp.Messages) == 0 {
 		return fetchResp, nil
+	}
+	if len(pendingFullMedia) > 0 {
+		fetchResp.CompleteCallback = func() {
+			gc.startFullMediaRequests(pendingFullMedia)
+		}
 	}
 	fetchResp.HasMore = true
 	fetchResp.AggressiveDeduplication = true

@@ -59,7 +59,13 @@ type GMClient struct {
 	Client    *libgm.Client
 	Meta      *UserLoginMetadata
 
-	fullMediaRequests          *exsync.Set[fullMediaRequestKey]
+	fullMediaSem               chan struct{}
+	fullMediaLock              sync.Mutex
+	fullMediaStates            map[fullMediaRequestKey]fullMediaRequestState
+	fullMediaDeferred          map[fullMediaRequestKey]fullMediaRequest
+	fullMediaCtx               context.Context
+	fullMediaCancel            context.CancelFunc
+	fullMediaDisconnected      bool
 	pendingMediaReqs           *exsync.Set[fullMediaRequestKey]
 	directMediaRefreshes       singleflight.Group
 	directMediaRefreshWaiters  *exsync.Map[fullMediaRequestKey, chan *gmproto.MediaContent]
@@ -70,7 +76,7 @@ type GMClient struct {
 	SwitchedToGoogleLogin    bool
 	batteryLow               bool
 	mobileData               bool
-	PhoneResponding          bool
+	PhoneResponding          atomic.Bool
 	ready                    bool
 	sessionID                string
 	batteryLowAlertSent      time.Time
@@ -145,8 +151,9 @@ func (gc *GMConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 		Meta:      login.Metadata.(*UserLoginMetadata),
 
 		longPollingError:    errors.New("not connected"),
-		PhoneResponding:     true,
-		fullMediaRequests:   exsync.NewSet[fullMediaRequestKey](),
+		fullMediaSem:        make(chan struct{}, maxConcurrentFullMediaRequests),
+		fullMediaStates:     make(map[fullMediaRequestKey]fullMediaRequestState),
+		fullMediaDeferred:   make(map[fullMediaRequestKey]fullMediaRequest),
 		pendingMediaReqs:    exsync.NewSet[fullMediaRequestKey](),
 		conversationMeta:    make(map[string]*conversationMeta),
 		chatInfoCache:       exsync.NewMap[string, *gmproto.Conversation](),
@@ -161,6 +168,7 @@ func (gc *GMConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 
 		messageQueue: make(chan func(), 128),
 	}
+	gcli.PhoneResponding.Store(true)
 	convs, err := gc.DB.DirectConversation.GetAll(ctx, login.ID)
 	if err != nil {
 		return err
@@ -183,6 +191,9 @@ func (gc *GMConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLo
 }
 
 func (gc *GMClient) Connect(ctx context.Context) {
+	gc.fullMediaLock.Lock()
+	gc.fullMediaDisconnected = false
+	gc.fullMediaLock.Unlock()
 	gc.resetPushStream()
 	gc.pushThrottled.Store(false)
 	gc.pushThrottleStarted = time.Time{}
@@ -246,7 +257,9 @@ func (gc *GMClient) Connect(ctx context.Context) {
 		return
 	}
 	err = gc.Client.Connect(ctx)
-	if err != nil && !gc.invalidateSessionIfCredentialError(ctx, err) {
+	if err == nil {
+		gc.replayDeferredFullMediaRequests()
+	} else if !gc.invalidateSessionIfCredentialError(ctx, err) {
 		gc.UserLogin.BridgeState.Send(status.BridgeState{
 			StateEvent: status.StateUnknownError,
 			Error:      GMConnectionFailed,
@@ -287,12 +300,13 @@ func (gc *GMClient) deleteEmptyIDPortal(ctx context.Context) {
 
 func (gc *GMClient) Disconnect() {
 	gc.longPollingError = errors.New("not connected")
-	gc.PhoneResponding = true
+	gc.PhoneResponding.Store(true)
 	gc.batteryLow = false
 	gc.SwitchedToGoogleLogin = false
 	gc.ready = false
 	gc.browserInactiveType = ""
 	gc.pushThrottled.Store(false)
+	gc.cancelFullMediaRequests(true)
 	if cancel := gc.stopChatListSync.Swap(nil); cancel != nil {
 		(*cancel)()
 	}
@@ -342,6 +356,10 @@ func (gc *GMClient) LogoutRemote(ctx context.Context) {
 		}
 	}
 	gc.Disconnect()
+	gc.fullMediaLock.Lock()
+	clear(gc.fullMediaStates)
+	clear(gc.fullMediaDeferred)
+	gc.fullMediaLock.Unlock()
 	gc.cookieLock.Lock()
 	gc.Meta.Session = nil
 	gc.cookieLock.Unlock()
