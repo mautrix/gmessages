@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
+	"go.mau.fi/util/shape"
 	"google.golang.org/protobuf/proto"
 
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/crypto"
@@ -194,7 +195,20 @@ func (c *Client) FinalizeUploadMedia(ctx context.Context, upload *StartGoogleUpl
 	mediaIDs := &gmproto.UploadMediaResponse{}
 	err = proto.Unmarshal(respData, mediaIDs)
 	if err != nil {
+		c.Logger.Warn().
+			Err(err).
+			Str("upload_status", res.Header.Get("x-goog-upload-status")).
+			Str("payload_shape", shape.Protowire(respData)).
+			Msg("Failed to unmarshal media upload response")
 		return nil, fmt.Errorf("failed to unmarshal response: %w", err)
+	}
+	if mediaIDs.Media == nil {
+		c.Logger.Warn().
+			Str("upload_status", res.Header.Get("x-goog-upload-status")).
+			Ints32("set_fields", shape.ProtoFields(mediaIDs)).
+			Str("payload_shape", shape.Protowire(respData)).
+			Msg("Media upload response missing media field")
+		return nil, fmt.Errorf("media upload response missing media field")
 	}
 	return &MediaUpload{
 		MediaID:     mediaIDs.Media.MediaID,
@@ -229,6 +243,10 @@ func (c *Client) StartUploadMedia(ctx context.Context, encryptedImageBytes []byt
 
 	chunkGranularity, err := strconv.Atoi(res.Header.Get("x-goog-upload-chunk-granularity"))
 	if err != nil {
+		c.Logger.Warn().
+			Err(err).
+			Strs("response_headers", shape.Keys(res.Header)).
+			Msg("Failed to parse media upload chunk granularity")
 		return nil, fmt.Errorf("failed to parse chunk granularity: %w", err)
 	}
 

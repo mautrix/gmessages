@@ -13,6 +13,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/pblite"
+	"go.mau.fi/util/shape"
 	"google.golang.org/protobuf/proto"
 
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/events"
@@ -139,6 +140,24 @@ func decodeProtoResp(body []byte, contentType string, into proto.Message) error 
 	}
 }
 
+func protoRespShape(body []byte, contentType string) string {
+	if len(body) == 0 {
+		return ""
+	}
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return ""
+	}
+	switch mediaType {
+	case ContentTypeProtobuf:
+		return shape.Protowire(body)
+	case ContentTypePBLite, "text/plain":
+		return shape.Pblite(body)
+	default:
+		return ""
+	}
+}
+
 func typedHTTPResponse[T proto.Message](resp *http.Response, err error) (parsed T, retErr error) {
 	if err != nil {
 		retErr = err
@@ -151,23 +170,31 @@ func typedHTTPResponse[T proto.Message](resp *http.Response, err error) (parsed 
 		return
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		logEvt := zerolog.Ctx(resp.Request.Context()).Debug().
+		log := zerolog.Ctx(resp.Request.Context())
+		logEvt := log.Debug().
 			Int("status_code", resp.StatusCode).
-			Str("url", resp.Request.URL.String()).
-			Str("response_body", base64.StdEncoding.EncodeToString(body))
+			Str("url", resp.Request.URL.String())
+		if log.GetLevel() == zerolog.TraceLevel {
+			logEvt = logEvt.Str("response_body", base64.StdEncoding.EncodeToString(body))
+		}
 		httpErr := events.HTTPError{Resp: resp, Body: body}
 		retErr = httpErr
 		errorResp := &gmproto.ErrorResponse{}
 		errErr := decodeProtoResp(body, resp.Header.Get("Content-Type"), errorResp)
+		detailsFailed := false
 		if errErr != nil {
 			basicResp := &gmproto.BasicErrorResponse{}
 			if decodeProtoResp(body, resp.Header.Get("Content-Type"), basicResp) == nil {
+				detailsFailed = true
 				logEvt = logEvt.AnErr("error_details_parse_err", errErr)
 				errorResp, errErr = &gmproto.ErrorResponse{Type: basicResp.Type, Message: basicResp.Message}, nil
 			}
 		}
 		if errErr == nil && errorResp.Message != "" {
 			logEvt = logEvt.Any("response_proto_err", errorResp)
+			if unknownFields := shape.ProtoUnknownFields(errorResp); len(unknownFields) > 0 {
+				logEvt = logEvt.Ints32("unknown_fields", unknownFields)
+			}
 			retErr = events.RequestError{
 				HTTP: &httpErr,
 				Data: errorResp,
@@ -175,19 +202,39 @@ func typedHTTPResponse[T proto.Message](resp *http.Response, err error) (parsed 
 		} else {
 			logEvt = logEvt.AnErr("proto_parse_err", errErr)
 		}
+		if detailsFailed || errErr != nil || errorResp.Message == "" {
+			if bodyShape := protoRespShape(body, resp.Header.Get("Content-Type")); bodyShape != "" {
+				logEvt = logEvt.Str("response_shape", bodyShape)
+			}
+		}
 		logEvt.Msg("HTTP request to Google Messages failed")
 		return
 	}
 	parsed = parsed.ProtoReflect().New().Interface().(T)
 	retErr = decodeProtoResp(body, resp.Header.Get("Content-Type"), parsed)
+	if retErr != nil {
+		logEvt := zerolog.Ctx(resp.Request.Context()).Warn().
+			Int("status_code", resp.StatusCode).
+			Str("url", shape.URL(resp.Request.URL.String())).
+			Str("content_type", resp.Header.Get("Content-Type")).
+			Type("parsed_data_type", parsed)
+		if bodyShape := protoRespShape(body, resp.Header.Get("Content-Type")); bodyShape != "" {
+			logEvt.Str("response_shape", bodyShape)
+		}
+		logEvt.Msg("Failed to decode HTTP response from Google Messages")
+		return
+	}
 	successEvt := zerolog.Ctx(resp.Request.Context()).Trace()
 	if successEvt.Enabled() {
 		successEvt.
 			Int("status_code", resp.StatusCode).
 			Str("url", resp.Request.URL.String()).
 			Bool("parsed_has_unknown_fields", len(parsed.ProtoReflect().GetUnknown()) > 0).
-			Type("parsed_data_type", parsed).
-			Msg("HTTP request to Google Messages succeeded")
+			Type("parsed_data_type", parsed)
+		if unknown := shape.ProtoUnknownFields(parsed); len(unknown) > 0 {
+			successEvt.Ints32("unknown_fields", unknown)
+		}
+		successEvt.Msg("HTTP request to Google Messages succeeded")
 	}
 	return
 }

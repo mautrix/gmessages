@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/pblite"
+	"go.mau.fi/util/shape"
 
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/events"
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
@@ -695,7 +696,9 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background 
 		msg := &gmproto.LongPollingPayload{}
 		err = pblite.Unmarshal(currentBlock, msg)
 		if err != nil {
-			log.Err(err).Msg("Error deserializing pblite message")
+			log.Err(err).
+				Str("payload_shape", shape.Pblite(currentBlock)).
+				Msg("Error deserializing pblite message")
 			continue
 		}
 		switch {
@@ -716,8 +719,13 @@ func (c *Client) readLongPoll(log *zerolog.Logger, rc io.ReadCloser, background 
 			log.Trace().Msg("Got heartbeat message")
 		default:
 			log.Warn().
-				Str("data", base64.StdEncoding.EncodeToString(currentBlock)).
+				Str("payload_shape", shape.Pblite(currentBlock)).
 				Msg("Got unknown message")
+			if traceEvt := log.Trace(); traceEvt.Enabled() {
+				traceEvt.
+					Str("data", base64.StdEncoding.EncodeToString(currentBlock)).
+					Msg("Unknown message data")
+			}
 		}
 	}
 }

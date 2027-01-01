@@ -44,6 +44,7 @@ import (
 	"go.mau.fi/util/exslices"
 	"go.mau.fi/util/exsync"
 	"go.mau.fi/util/random"
+	"go.mau.fi/util/shape"
 	"golang.org/x/crypto/hkdf"
 	"google.golang.org/protobuf/proto"
 
@@ -56,7 +57,11 @@ func isAndroidGaiaDeviceType(deviceType int32) bool {
 }
 
 func (c *Client) handleGaiaPairingEvent(msg *IncomingRPCMessage) {
-	c.Logger.Debug().Any("evt", msg.Gaia).Msg("Gaia event")
+	logEvt := c.Logger.Debug().Any("evt", msg.Gaia)
+	if unknown := msg.Gaia.ProtoReflect().GetUnknown(); len(unknown) > 0 {
+		logEvt.Str("unknown_shape", shape.Protowire(unknown))
+	}
+	logEvt.Msg("Gaia event")
 }
 
 func (c *Client) baseSignInGaiaPayload() *gmproto.SignInGaiaRequest {
@@ -503,6 +508,13 @@ func (c *Client) StartGaiaPairing(ctx, bgCtx context.Context, token *BotGuardTok
 		Msg("Received server init")
 	pairingEmoji, err := ps.ProcessServerInit(serverInit)
 	if err != nil {
+		logEvt := zerolog.Ctx(ctx).Warn().Err(err).
+			Ints32("set_fields", shape.ProtoFields(serverInit)).
+			Ints32("unknown_fields", shape.ProtoUnknownFields(serverInit))
+		if len(serverInit.GetData()) > 0 {
+			logEvt.Str("data_shape", shape.Protowire(serverInit.GetData()))
+		}
+		logEvt.Msg("Failed to process gaia server init")
 		cancelErr := c.CancelGaiaPairing(ctx, ps)
 		if cancelErr != nil {
 			zerolog.Ctx(ctx).Warn().Err(cancelErr).Msg("Failed to send gaia pairing cancel request after error processing server init")
@@ -544,6 +556,12 @@ func (c *Client) FinishGaiaPairing(ctx context.Context, ps *PairingSession) (str
 		case gmproto.GaiaPairingErrorCode_USER_DENIED_VERIFICATION_NOT_ME:
 			return "", fmt.Errorf("%w (user chose 'this is not me' option)", ErrPairingCancelled)
 		default:
+			zerolog.Ctx(ctx).Warn().
+				Int32("finish_error_type", finishResp.GetFinishErrorType()).
+				Stringer("finish_error_code", finishResp.GetFinishErrorCode()).
+				Ints32("set_fields", shape.ProtoFields(finishResp)).
+				Ints32("unknown_fields", shape.ProtoUnknownFields(finishResp)).
+				Msg("Got unknown gaia pairing error")
 			return "", fmt.Errorf("unknown error pairing: %d/%s", finishResp.GetFinishErrorType(), finishResp.GetFinishErrorCode().String())
 		}
 	}
@@ -573,12 +591,21 @@ func (c *Client) FinishGaiaPairing(ctx context.Context, ps *PairingSession) (str
 	c.AuthData.DestPhoneID = ps.DestRegDevice.UnknownTS
 	c.AuthData.DestPairedAt = time.Now()
 	if rawFinishData := finishResp.GetUnknownBytes(); len(rawFinishData) > 0 {
-		finishData, err := decryptGaiaFinishData(c.AuthData.RequestCrypto.AESKey, rawFinishData)
+		finishData, plaintext, err := decryptGaiaFinishData(c.AuthData.RequestCrypto.AESKey, rawFinishData)
 		if err != nil {
-			zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to decrypt gaia finish data")
+			logEvt := zerolog.Ctx(ctx).Warn().Err(err)
+			if len(plaintext) > 0 {
+				logEvt.Str("payload_shape", shape.Protowire(plaintext))
+			}
+			logEvt.Msg("Failed to decrypt gaia finish data")
 		} else if deviceID := strings.ToLower(finishData.GetDeviceID()); deviceID != "" {
 			ps.DestDeviceID = deviceID
 			zerolog.Ctx(ctx).Debug().Str("dest_device_id", deviceID).Msg("Decrypted gaia finish device ID")
+		} else {
+			zerolog.Ctx(ctx).Debug().
+				Ints32("set_fields", shape.ProtoFields(finishData)).
+				Ints32("unknown_fields", shape.ProtoUnknownFields(finishData)).
+				Msg("Gaia finish data had no device ID")
 		}
 	}
 	ps.LegacyPhoneID = fmt.Sprintf("%s/%d", c.AuthData.Mobile.GetSourceID(), cmp.Or(ps.DestRegDevice.UnknownTS, ps.DestRegDevice.UnknownInt))
@@ -588,28 +615,28 @@ func (c *Client) FinishGaiaPairing(ctx context.Context, ps *PairingSession) (str
 	return ps.LegacyPhoneID, nil
 }
 
-func decryptGaiaFinishData(aesKey, encrypted []byte) (*gmproto.GaiaPairingFinishData, error) {
+func decryptGaiaFinishData(aesKey, encrypted []byte) (*gmproto.GaiaPairingFinishData, []byte, error) {
 	block, err := aes.NewCipher(aesKey)
 	if err != nil {
-		return nil, fmt.Errorf("failed to initialize AES cipher: %w", err)
+		return nil, nil, fmt.Errorf("failed to initialize AES cipher: %w", err)
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
-		return nil, fmt.Errorf("failed to initialize AES-GCM: %w", err)
+		return nil, nil, fmt.Errorf("failed to initialize AES-GCM: %w", err)
 	}
 	if len(encrypted) < gcm.NonceSize()+gcm.Overhead() {
-		return nil, fmt.Errorf("encrypted finish data too short (%d bytes)", len(encrypted))
+		return nil, nil, fmt.Errorf("encrypted finish data too short (%d bytes)", len(encrypted))
 	}
 	plaintext, err := gcm.Open(nil, encrypted[:gcm.NonceSize()], encrypted[gcm.NonceSize():], nil)
 	if err != nil {
-		return nil, fmt.Errorf("failed to decrypt finish data: %w", err)
+		return nil, nil, fmt.Errorf("failed to decrypt finish data: %w", err)
 	}
 	var data gmproto.GaiaPairingFinishData
 	err = proto.Unmarshal(plaintext, &data)
 	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal finish data: %w", err)
+		return nil, plaintext, fmt.Errorf("failed to unmarshal finish data: %w", err)
 	}
-	return &data, nil
+	return &data, plaintext, nil
 }
 
 func byteHash(bytes []byte) (out int32) {
@@ -670,6 +697,11 @@ func (c *Client) sendGaiaPairingMessage(ctx context.Context, sess *PairingSessio
 		var respDat gmproto.GaiaPairingResponseContainer
 		err = proto.Unmarshal(resp.Message.UnencryptedData, &respDat)
 		if err != nil {
+			zerolog.Ctx(ctx).Warn().
+				Err(err).
+				Stringer("action", action).
+				Str("payload_shape", shape.Protowire(resp.Message.UnencryptedData)).
+				Msg("Failed to unmarshal gaia pairing response")
 			return nil, err
 		}
 		return &respDat, nil

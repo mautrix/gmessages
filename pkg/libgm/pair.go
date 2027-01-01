@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.mau.fi/util/shape"
 	"google.golang.org/protobuf/proto"
 
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/events"
@@ -53,7 +54,11 @@ func (c *Client) handlePairingEvent(msg *IncomingRPCMessage) {
 	case *gmproto.RPCPairData_Revoked:
 		c.triggerEvent(evt.Revoked)
 	default:
-		c.Logger.Debug().Any("evt", evt).Msg("Unknown pair event type")
+		logEvt := c.Logger.Debug()
+		if len(msg.GetMessageData()) > 0 {
+			logEvt.Str("payload_shape", shape.Protowire(msg.GetMessageData()))
+		}
+		logEvt.Msg("Unknown pair event type")
 	}
 }
 
