@@ -1143,8 +1143,19 @@ func (gc *GMClient) getChatInfoWithFetch(ctx context.Context, conversationID str
 	}
 	gc.chatInfoFetchFailed.Delete(conversationID)
 	gc.chatInfoCache.Set(conversationID, conv)
-	go gc.syncConversation(context.WithoutCancel(ctx), conv, "fetch")
+	go gc.syncFetchedConversation(log.WithContext(context.WithoutCancel(ctx)), conv)
 	return conv
+}
+
+func (gc *GMClient) syncFetchedConversation(ctx context.Context, conv *gmproto.Conversation) {
+	portal, err := gc.Main.br.GetExistingPortalByKey(ctx, gc.portalKeyForConv(conv))
+	if err != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to check if portal exists for fetched conversation")
+	} else if portal == nil || portal.MXID == "" {
+		zerolog.Ctx(ctx).Debug().Msg("Not syncing fetched conversation as portal doesn't exist")
+	} else {
+		gc.syncConversation(ctx, conv, "fetch")
+	}
 }
 
 func (gc *GMClient) makeEventSender(ctx context.Context, conversationID, participantID string, forceOutgoing, forceIncoming bool) bridgev2.EventSender {
