@@ -175,23 +175,30 @@ func (gc *GMClient) handleGMEvent(rawEvt any) {
 		if evt.GetTimestamp() > gc.lastDataReceived.UnixMicro() {
 			gc.lastDataReceived = time.UnixMicro(evt.GetTimestamp())
 		}
+		status := evt.GetMessageStatus().GetStatus()
 		log.Debug().
 			Str("conversation_id", evt.GetConversationID()).
 			Str("participant_id", evt.GetParticipantID()).
 			Str("message_id", evt.GetMessageID()).
-			Str("message_status", evt.GetMessageStatus().GetStatus().String()).
+			Str("message_status", status.String()).
 			Int64("message_ts", evt.GetTimestamp()).
 			Int64("message_type", evt.GetType()).
 			Str("tmp_id", evt.GetTmpID()).
 			Bool("is_old", evt.IsOld).
 			Msg("Received message")
-		if isCompletedMessageStatus(evt.GetMessageStatus().GetStatus()) {
+		if isCompletedMessageStatus(status) {
 			err := gc.bumpDMLastMessageTime(ctx, evt.GetConversationID(), jsontime.UMicroInt(evt.GetTimestamp()))
 			if err != nil {
 				log.Err(err).Msg("Failed to bump DM last message time")
 			}
 		}
-		if evt.GetMessageStatus().GetStatus() == gmproto.MessageStatusType_MESSAGE_DELETED &&
+		if isAutoDownloadingStatus(status) {
+			log.Debug().
+				Str("conversation_id", evt.GetConversationID()).
+				Str("message_id", evt.GetMessageID()).
+				Stringer("message_status", status).
+				Msg("Ignoring incoming auto-downloading MMS")
+		} else if status == gmproto.MessageStatusType_MESSAGE_DELETED &&
 			(gc.syncingMobileDatabase.Load() || gc.syncingConversations.Load()) {
 			log.Debug().
 				Str("conversation_id", evt.GetConversationID()).
@@ -1143,8 +1150,23 @@ func (gc *GMClient) getChatInfoWithFetch(ctx context.Context, conversationID str
 	}
 	gc.chatInfoFetchFailed.Delete(conversationID)
 	gc.chatInfoCache.Set(conversationID, conv)
-	go gc.syncConversation(context.WithoutCancel(ctx), conv, "fetch")
+	go gc.syncFetchedConversation(context.WithoutCancel(ctx), conv)
 	return conv
+}
+
+func (gc *GMClient) syncFetchedConversation(ctx context.Context, conv *gmproto.Conversation) {
+	log := gc.UserLogin.Log.With().
+		Str("action", "sync fetched conversation").
+		Str("conversation_id", conv.ConversationID).
+		Logger()
+	portal, err := gc.Main.br.GetExistingPortalByKey(log.WithContext(ctx), gc.portalKeyForConv(conv))
+	if err != nil {
+		log.Err(err).Msg("Failed to check if portal exists for fetched conversation")
+	} else if portal == nil || portal.MXID == "" {
+		log.Debug().Msg("Not syncing fetched conversation as portal doesn't exist")
+	} else {
+		gc.syncConversation(gc.UserLogin.Log.WithContext(ctx), conv, "fetch")
+	}
 }
 
 func (gc *GMClient) makeEventSender(ctx context.Context, conversationID, participantID string, forceOutgoing, forceIncoming bool) bridgev2.EventSender {
@@ -2026,6 +2048,15 @@ func isCompletedMessageStatus(status gmproto.MessageStatusType) bool {
 	switch status {
 	case gmproto.MessageStatusType_OUTGOING_COMPLETE, gmproto.MessageStatusType_OUTGOING_DELIVERED, gmproto.MessageStatusType_OUTGOING_DISPLAYED,
 		gmproto.MessageStatusType_INCOMING_COMPLETE, gmproto.MessageStatusType_INCOMING_DELIVERED, gmproto.MessageStatusType_INCOMING_DISPLAYED:
+		return true
+	default:
+		return false
+	}
+}
+
+func isAutoDownloadingStatus(status gmproto.MessageStatusType) bool {
+	switch status {
+	case gmproto.MessageStatusType_INCOMING_AUTO_DOWNLOADING, gmproto.MessageStatusType_INCOMING_RETRYING_AUTO_DOWNLOAD:
 		return true
 	default:
 		return false

@@ -509,15 +509,36 @@ func (gc *GMClient) syncConversationMeta(v *gmproto.Conversation) (meta *convers
 	return
 }
 
-func (gc *GMClient) syncConversation(ctx context.Context, v *gmproto.Conversation, source string) {
-	meta, suspiciousUnmarkedSpam := gc.syncConversationMeta(v)
+func isEmptyOneOnOneSMSConversation(conv *gmproto.Conversation) bool {
+	return !conv.GetIsGroupChat() &&
+		conv.GetLatestMessage().GetLatestMessageStatus().GetStatus() == gmproto.MessageStatusType_TOMBSTONE_ONE_ON_ONE_SMS_CREATED
+}
 
+func (gc *GMClient) syncConversation(ctx context.Context, v *gmproto.Conversation, source string) {
 	log := zerolog.Ctx(ctx).With().
 		Str("action", "sync conversation").
 		Str("conversation_id", v.ConversationID).
 		Stringer("conversation_status", v.Status).
 		Str("data_source", source).
 		Logger()
+
+	if isEmptyOneOnOneSMSConversation(v) {
+		switch v.Status {
+		case gmproto.ConversationStatus_ACTIVE, gmproto.ConversationStatus_ARCHIVED, gmproto.ConversationStatus_KEEP_ARCHIVED:
+			portal, err := gc.Main.br.GetExistingPortalByKey(log.WithContext(ctx), gc.portalKeyForConv(v))
+			if err != nil {
+				log.Err(err).Msg("Failed to check if portal exists for pending conversation")
+				return
+			} else if portal == nil || portal.MXID == "" {
+				log.Debug().
+					Stringer("latest_message_status", v.GetLatestMessage().GetLatestMessageStatus().GetStatus()).
+					Msg("Skipping sync for conversation with no real messages yet")
+				return
+			}
+		}
+	}
+
+	meta, suspiciousUnmarkedSpam := gc.syncConversationMeta(v)
 
 	convCopy := proto.Clone(v).(*gmproto.Conversation)
 	convCopy.LatestMessage = nil
@@ -970,7 +991,7 @@ func (evt *GMChatResync) ShouldCreatePortal() bool {
 	if evt.OnlyBackfill {
 		return false
 	}
-	if evt.Conv.Participants == nil || evt.Conv.LastMessageTimestamp == 0 {
+	if evt.Conv.Participants == nil || evt.Conv.LastMessageTimestamp == 0 || isEmptyOneOnOneSMSConversation(evt.Conv) {
 		return false
 	}
 	switch evt.Conv.GetStatus() {
