@@ -509,10 +509,9 @@ func (gc *GMClient) syncConversationMeta(v *gmproto.Conversation) (meta *convers
 	return
 }
 
-func isPendingOnlyConversation(conv *gmproto.Conversation) bool {
-	status := conv.GetLatestMessage().GetLatestMessageStatus().GetStatus()
-	return isAutoDownloadingStatus(status) ||
-		(!conv.GetIsGroupChat() && status == gmproto.MessageStatusType_TOMBSTONE_ONE_ON_ONE_SMS_CREATED)
+func isEmptyOneOnOneSMSConversation(conv *gmproto.Conversation) bool {
+	return !conv.GetIsGroupChat() &&
+		conv.GetLatestMessage().GetLatestMessageStatus().GetStatus() == gmproto.MessageStatusType_TOMBSTONE_ONE_ON_ONE_SMS_CREATED
 }
 
 func (gc *GMClient) syncConversation(ctx context.Context, v *gmproto.Conversation, source string) {
@@ -523,7 +522,7 @@ func (gc *GMClient) syncConversation(ctx context.Context, v *gmproto.Conversatio
 		Str("data_source", source).
 		Logger()
 
-	if isPendingOnlyConversation(v) {
+	if isEmptyOneOnOneSMSConversation(v) {
 		switch v.Status {
 		case gmproto.ConversationStatus_ACTIVE, gmproto.ConversationStatus_ARCHIVED, gmproto.ConversationStatus_KEEP_ARCHIVED:
 			portal, err := gc.Main.br.GetExistingPortalByKey(log.WithContext(ctx), gc.portalKeyForConv(v))
@@ -992,7 +991,7 @@ func (evt *GMChatResync) ShouldCreatePortal() bool {
 	if evt.OnlyBackfill {
 		return false
 	}
-	if evt.Conv.Participants == nil || evt.Conv.LastMessageTimestamp == 0 || isPendingOnlyConversation(evt.Conv) {
+	if evt.Conv.Participants == nil || evt.Conv.LastMessageTimestamp == 0 || isEmptyOneOnOneSMSConversation(evt.Conv) {
 		return false
 	}
 	switch evt.Conv.GetStatus() {
