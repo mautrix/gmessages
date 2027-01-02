@@ -140,6 +140,11 @@ func (gc *GMClient) FetchMessages(ctx context.Context, params bridgev2.FetchMess
 		} else if latestMessageID != "" && latestMessageID == msg.MessageID && i == len(resp.Messages)-1 {
 			log.Debug().Msg("Ignoring latest message in backfill, it will be bridged as a live event")
 			continue
+		} else if status := msg.GetMessageStatus().GetStatus(); isAutoDownloadingStatus(status) {
+			log.Debug().
+				Stringer("message_status", status).
+				Msg("Ignoring incoming auto-downloading MMS in backfill")
+			continue
 		}
 		ctx := log.WithContext(ctx)
 		sender := gc.getEventSenderFromMessage(ctx, msg)
